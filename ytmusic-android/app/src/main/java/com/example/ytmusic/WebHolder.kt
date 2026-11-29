@@ -78,14 +78,22 @@ object WebHolder {
                       if (th && th.length) window.__ytCover = th[th.length - 1].url;
                     } catch (e) {}
                     try {
+                      var vd = j && j.videoDetails;
                       var sd = j && j.streamingData;
-                      if (window.__AUDIO_ONLY && sd && sd.adaptiveFormats) {
+                      if (vd && vd.videoId) window.__ytVideoId = vd.videoId;
+                      var skipIds = [];
+                      try { skipIds = JSON.parse(localStorage.getItem('yt_nofilter') || '[]'); } catch (e2) {}
+                      var isClip = vd && typeof vd.musicVideoType === 'string' &&
+                                   vd.musicVideoType !== 'MUSIC_VIDEO_TYPE_ATV';
+                      if (window.__AUDIO_ONLY && isClip && sd && sd.adaptiveFormats &&
+                          skipIds.indexOf(vd.videoId) < 0) {
                         var aud = sd.adaptiveFormats.filter(function (f) {
                           return f.mimeType && f.mimeType.indexOf('audio/') === 0;
                         });
                         if (aud.length) {
                           sd.adaptiveFormats = aud;
                           if (sd.formats) sd.formats = [];
+                          window.__ytFiltered = vd.videoId;
                         }
                       }
                     } catch (e) {}
@@ -163,7 +171,241 @@ object WebHolder {
         })();
     """.trimIndent()
 
-    private val pageScript = "window.__AUDIO_ONLY = $AUDIO_ONLY;\n" + adScript + "\n" + bgScript
+    // Menu kiri bersih, "Koleksi" jadi koleksi lokal, dan perbaikan otomatis kalau klip gagal diputar
+    private val localScript = """
+        (function () {
+          if (window.__ytLocal) return;
+          window.__ytLocal = true;
+
+          var KEY = 'yt_local_collection';
+          function load() { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) { return []; } }
+          function store(l) { try { localStorage.setItem(KEY, JSON.stringify(l)); } catch (e) {} }
+          function isSaved(id) { return load().some(function (x) { return x.id === id; }); }
+
+          // --- penyembuhan: kalau klip yang difilter gagal, muat ulang tanpa filter ---
+          var healing = false;
+          function heal() {
+            var id = window.__ytFiltered;
+            if (!id || healing) return;
+            healing = true;
+            try {
+              var l = JSON.parse(localStorage.getItem('yt_nofilter') || '[]');
+              if (l.indexOf(id) < 0) {
+                l.push(id);
+                localStorage.setItem('yt_nofilter', JSON.stringify(l.slice(-200)));
+                location.href = 'https://music.youtube.com/watch?v=' + id;
+              }
+            } catch (e) {}
+          }
+          if (document.documentElement) {
+            new MutationObserver(function (muts) {
+              if (!window.__ytFiltered) return;
+              for (var i = 0; i < muts.length; i++) {
+                var nodes = muts[i].addedNodes;
+                for (var k = 0; k < nodes.length; k++) {
+                  var n = nodes[k];
+                  if (n.nodeType === 1 && n.textContent && n.textContent.length < 400 &&
+                      /tidak didukung|Terjadi error|not supported|error occurred/i.test(n.textContent)) {
+                    heal(); return;
+                  }
+                }
+              }
+            }).observe(document.documentElement, { childList: true, subtree: true });
+          }
+
+          // --- gaya ---
+          var css = document.createElement('style');
+          css.textContent =
+            'ytmusic-guide-signin-promo-renderer{display:none!important}' +
+            '#ytl-fab{position:fixed;z-index:2147483000;width:42px;height:42px;border-radius:50%;border:0;' +
+              'background:rgba(40,40,40,.92);color:#fff;font-size:22px;display:none;align-items:center;justify-content:center;padding:0}' +
+            '#ytl-toast{position:fixed;left:50%;bottom:140px;transform:translateX(-50%);z-index:2147483002;' +
+              'background:#eee;color:#111;padding:10px 16px;border-radius:8px;font:14px Roboto,Arial,sans-serif;display:none}' +
+            '#ytl-page{position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483001;background:#0b0b0b;color:#fff;' +
+              'display:none;overflow-y:auto;font-family:Roboto,Arial,sans-serif}' +
+            '#ytl-head{position:sticky;top:0;background:#0b0b0b;padding:14px 12px;display:flex;align-items:center;gap:8px;' +
+              'font-size:19px;font-weight:600;border-bottom:1px solid #222}' +
+            '#ytl-head button{background:none;border:0;color:#fff;font-size:22px;padding:4px 8px}' +
+            '#ytl-head .sp{flex:1}' +
+            '#ytl-head .play{font-size:14px;background:#fff;color:#000;border-radius:18px;padding:8px 14px}' +
+            '.ytl-item{display:flex;align-items:center;gap:12px;padding:10px 16px}' +
+            '.ytl-item img{width:50px;height:50px;border-radius:4px;object-fit:cover;background:#222}' +
+            '.ytl-item .t{flex:1;min-width:0}' +
+            '.ytl-item .t b{display:block;font-weight:500;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+            '.ytl-item .t span{color:#aaa;font-size:13px}' +
+            '.ytl-del{background:none;border:0;color:#888;font-size:20px;padding:6px 10px}' +
+            '.ytl-empty{padding:40px 24px;color:#aaa;text-align:center;line-height:1.5}';
+          (document.head || document.documentElement).appendChild(css);
+
+          var toastEl = document.createElement('div');
+          toastEl.id = 'ytl-toast';
+          document.documentElement.appendChild(toastEl);
+          var toastTimer = null;
+          function toast(msg) {
+            toastEl.textContent = msg;
+            toastEl.style.display = 'block';
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(function () { toastEl.style.display = 'none'; }, 1800);
+          }
+
+          // --- info lagu yang sedang diputar ---
+          function currentTrack() {
+            var id = new URLSearchParams(location.search).get('v') || window.__ytVideoId;
+            if (!id) return null;
+            var te = document.querySelector('ytmusic-player-bar .title');
+            var be = document.querySelector('ytmusic-player-bar .byline');
+            var img = document.querySelector('ytmusic-player-bar img.image');
+            var title = te ? te.textContent.trim() : '';
+            if (!title) return null;
+            var artist = be ? be.textContent.trim().split('\u2022')[0].trim() : '';
+            var thumb = (img && img.src) ? img.src.replace(/=w\d+-h\d+[^&?]*/, '=w120-h120-l90-rj') : '';
+            return { id: id, title: title, artist: artist, thumb: thumb };
+          }
+
+          // --- tombol simpan (hati) ---
+          var fab = document.createElement('button');
+          fab.id = 'ytl-fab';
+          fab.textContent = '\u2661';
+          fab.addEventListener('click', function () {
+            var t = currentTrack();
+            if (!t) return;
+            var l = load();
+            var idx = -1;
+            for (var i = 0; i < l.length; i++) { if (l[i].id === t.id) idx = i; }
+            if (idx >= 0) { l.splice(idx, 1); store(l); toast('Dihapus dari Koleksi'); }
+            else { l.unshift(t); store(l); toast('Disimpan ke Koleksi'); }
+            refresh();
+          });
+          document.documentElement.appendChild(fab);
+
+          function refresh() {
+            var t = currentTrack();
+            if (!t) { fab.style.display = 'none'; return; }
+            fab.style.display = 'flex';
+            var pp = document.querySelector('ytmusic-player-page');
+            var r = pp ? pp.getBoundingClientRect() : null;
+            var open = r && r.height > 300 && r.top < 100 && r.bottom > window.innerHeight * 0.5;
+            if (open) { fab.style.top = '8px'; fab.style.right = '56px'; fab.style.bottom = 'auto'; }
+            else { fab.style.top = 'auto'; fab.style.bottom = '78px'; fab.style.right = '12px'; }
+            var s = isSaved(t.id);
+            fab.textContent = s ? '\u2665' : '\u2661';
+            fab.style.color = s ? '#ff4e6a' : '#fff';
+          }
+
+          // --- halaman Koleksi Lokal ---
+          var page = document.createElement('div');
+          page.id = 'ytl-page';
+          document.documentElement.appendChild(page);
+
+          function play(id) { location.href = 'https://music.youtube.com/watch?v=' + id; }
+
+          function render() {
+            page.textContent = '';
+            var head = document.createElement('div');
+            head.id = 'ytl-head';
+            var back = document.createElement('button');
+            back.textContent = '\u2190';
+            back.addEventListener('click', closePage);
+            var ttl = document.createElement('span');
+            ttl.textContent = 'Koleksi Lokal';
+            var sp = document.createElement('span');
+            sp.className = 'sp';
+            head.appendChild(back); head.appendChild(ttl); head.appendChild(sp);
+            var l = load();
+            if (l.length) {
+              var pa = document.createElement('button');
+              pa.className = 'play';
+              pa.textContent = 'Putar';
+              pa.addEventListener('click', function () { play(l[0].id); });
+              head.appendChild(pa);
+            }
+            page.appendChild(head);
+
+            if (!l.length) {
+              var em = document.createElement('div');
+              em.className = 'ytl-empty';
+              em.textContent = 'Belum ada lagu. Putar lagu, lalu ketuk tombol hati (\u2661) untuk menyimpannya di sini.';
+              page.appendChild(em);
+              return;
+            }
+            l.forEach(function (it) {
+              var row = document.createElement('div');
+              row.className = 'ytl-item';
+              var im = document.createElement('img');
+              if (it.thumb) im.src = it.thumb;
+              var tx = document.createElement('div');
+              tx.className = 't';
+              var b = document.createElement('b');
+              b.textContent = it.title;
+              var sa = document.createElement('span');
+              sa.textContent = it.artist;
+              tx.appendChild(b); tx.appendChild(sa);
+              var del = document.createElement('button');
+              del.className = 'ytl-del';
+              del.textContent = '\u2715';
+              del.addEventListener('click', function (ev) {
+                ev.stopPropagation();
+                store(load().filter(function (x) { return x.id !== it.id; }));
+                render();
+              });
+              row.addEventListener('click', function () { play(it.id); });
+              row.appendChild(im); row.appendChild(tx); row.appendChild(del);
+              page.appendChild(row);
+            });
+          }
+
+          function openPage() {
+            try {
+              var d = document.querySelector('tp-yt-app-drawer');
+              if (d && d.opened) { if (d.close) d.close(); else d.opened = false; }
+            } catch (e) {}
+            render();
+            page.style.display = 'block';
+            fab.style.display = 'none';
+          }
+          function closePage() { page.style.display = 'none'; refresh(); }
+          window.__ytlClose = function () {
+            if (page.style.display === 'block') { closePage(); return true; }
+            return false;
+          };
+
+          // --- menu kiri: sembunyikan "Buka Aplikasi", ubah "Koleksi" jadi lokal ---
+          function isKoleksi(tx) { return /^(Koleksi|Library)( Lokal)?/i.test(tx) && tx.length < 16; }
+          function cleanDrawer() {
+            var es = document.querySelectorAll('ytmusic-guide-entry-renderer');
+            for (var i = 0; i < es.length; i++) {
+              var e = es[i];
+              var tx = (e.textContent || '').trim();
+              if (/^(Buka Aplikasi|Open app)/i.test(tx)) { e.style.display = 'none'; continue; }
+              if (isKoleksi(tx) && !/Lokal/.test(tx)) {
+                var t = e.querySelector('.title');
+                if (t && t.textContent.trim() !== 'Koleksi Lokal') t.textContent = 'Koleksi Lokal';
+              }
+            }
+          }
+
+          function inKoleksi(ev) {
+            var e = ev.target && ev.target.closest ? ev.target.closest('ytmusic-guide-entry-renderer') : null;
+            return e && isKoleksi((e.textContent || '').trim());
+          }
+          document.addEventListener('touchend', function (ev) {
+            if (inKoleksi(ev)) ev.stopPropagation();
+          }, true);
+          document.addEventListener('click', function (ev) {
+            if (inKoleksi(ev)) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              ev.stopImmediatePropagation();
+              openPage();
+            }
+          }, true);
+
+          setInterval(function () { cleanDrawer(); refresh(); }, 700);
+        })();
+    """.trimIndent()
+
+    private val pageScript =
+        "window.__AUDIO_ONLY = $AUDIO_ONLY;\n" + adScript + "\n" + bgScript + "\n" + localScript
 
     /** Ambil WebView (buat kalau belum ada) dan pasangkan ke Activity. */
     fun attach(activity: Context): WebView {
