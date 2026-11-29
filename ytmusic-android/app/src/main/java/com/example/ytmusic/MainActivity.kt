@@ -28,7 +28,11 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) webView.goBack() else finish()
+                // Kalau halaman Koleksi Lokal sedang terbuka, tutup itu dulu
+                WebHolder.evaluate("window.__ytlClose ? (window.__ytlClose() ? 1 : 0) : 0") { r ->
+                    if (r == "1") return@evaluate
+                    if (webView.canGoBack()) webView.goBack() else finish()
+                }
             }
         })
 
