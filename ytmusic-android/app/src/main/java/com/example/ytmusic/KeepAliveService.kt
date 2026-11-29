@@ -39,14 +39,25 @@ class KeepAliveService : Service() {
         private const val PREV_JS =
             "var p=document.querySelector('.previous-button'); if(p) p.click();"
 
-        // Baca info lagu dari MediaSession milik halaman YouTube Music
+        // Baca info lagu: coba MediaSession halaman dulu, kalau kosong ambil dari tampilan pemutar
         private const val STATE_JS = """
             (function () {
               var m = navigator.mediaSession && navigator.mediaSession.metadata;
+              var t = (m && m.title) ? m.title : '';
+              var a = (m && m.artist) ? m.artist : '';
+              if (!t) {
+                var te = document.querySelector('ytmusic-player-bar .title');
+                t = te ? te.textContent.trim() : '';
+              }
+              if (!a) {
+                var be = document.querySelector('ytmusic-player-bar .byline');
+                var bt = be ? be.textContent.trim() : '';
+                a = bt.split('\u2022')[0].trim();
+              }
               var v = document.querySelector('video');
               return JSON.stringify({
-                t: m ? m.title : '',
-                a: m ? m.artist : '',
+                t: t,
+                a: a,
                 p: v ? !v.paused : false,
                 pos: v ? Math.floor(v.currentTime * 1000) : 0,
                 dur: (v && isFinite(v.duration)) ? Math.floor(v.duration * 1000) : 0
