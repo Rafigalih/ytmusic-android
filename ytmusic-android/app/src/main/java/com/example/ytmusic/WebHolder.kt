@@ -21,6 +21,10 @@ object WebHolder {
 
     private const val START_URL = "https://music.youtube.com"
 
+    // true  = semua lagu diputar sebagai audio saja (bisa jalan di latar belakang)
+    // false = klip video tetap tampil, tapi akan terjeda saat aplikasi di latar belakang
+    private const val AUDIO_ONLY = true
+
     private var webView: WebView? = null
     private var wrapper: MutableContextWrapper? = null
 
@@ -69,6 +73,22 @@ object WebHolder {
                 if (url.indexOf('/youtubei/v1/player') !== -1 || url.indexOf('/youtubei/v1/next') !== -1) {
                   return resp.clone().json().then(function (j) {
                     strip(j);
+                    try {
+                      var th = j && j.videoDetails && j.videoDetails.thumbnail && j.videoDetails.thumbnail.thumbnails;
+                      if (th && th.length) window.__ytCover = th[th.length - 1].url;
+                    } catch (e) {}
+                    try {
+                      var sd = j && j.streamingData;
+                      if (window.__AUDIO_ONLY && sd && sd.adaptiveFormats) {
+                        var aud = sd.adaptiveFormats.filter(function (f) {
+                          return f.mimeType && f.mimeType.indexOf('audio/') === 0;
+                        });
+                        if (aud.length) {
+                          sd.adaptiveFormats = aud;
+                          if (sd.formats) sd.formats = [];
+                        }
+                      }
+                    } catch (e) {}
                     return new Response(JSON.stringify(j), {
                       status: resp.status, statusText: resp.statusText, headers: resp.headers
                     });
@@ -128,10 +148,22 @@ object WebHolder {
               }
             }, 2500);
           }, true);
+          // Mode audio: tampilkan sampul lagu di area video yang kosong
+          setInterval(function () {
+            if (!window.__AUDIO_ONLY) return;
+            var v = document.querySelector('video');
+            if (!v) return;
+            var img = document.querySelector('ytmusic-player-bar img.image');
+            var url = (img && img.src) ? img.src : (window.__ytCover || '');
+            if (!url) return;
+            url = url.replace(/=w\d+-h\d+[^&?]*/, '=w720-h720-l90-rj');
+            if (v.getAttribute('poster') !== url) v.setAttribute('poster', url);
+            v.style.objectFit = 'contain';
+          }, 700);
         })();
     """.trimIndent()
 
-    private val pageScript = adScript + "\n" + bgScript
+    private val pageScript = "window.__AUDIO_ONLY = $AUDIO_ONLY;\n" + adScript + "\n" + bgScript
 
     /** Ambil WebView (buat kalau belum ada) dan pasangkan ke Activity. */
     fun attach(activity: Context): WebView {
