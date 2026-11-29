@@ -83,7 +83,8 @@ object WebHolder {
           s.textContent =
             'ytmusic-mealbar-promo-renderer, ytmusic-statement-banner-renderer,' +
             ' ytmusic-popup-container ytmusic-mealbar-promo-renderer,' +
-            ' .ytp-ad-overlay-container, .ytp-ad-module, .video-ads {display:none !important}';
+            ' .ytp-ad-overlay-container, .ytp-ad-module, .video-ads,' +
+            ' ytmusic-nav-bar .sign-in-link, ytmusic-nav-bar a[href*="ServiceLogin"] {display:none !important}';
           (document.head || document.documentElement).appendChild(s);
 
           var mutedByUs = false;
@@ -210,6 +211,7 @@ object WebHolder {
                 view: WebView, request: WebResourceRequest
             ): Boolean {
                 val host = request.url.host ?: ""
+                if (host == "accounts.google.com") return true // blokir halaman login
                 val internal = host.endsWith("youtube.com") || host.endsWith("google.com") ||
                     host.endsWith("gstatic.com")
                 if (internal) return false
