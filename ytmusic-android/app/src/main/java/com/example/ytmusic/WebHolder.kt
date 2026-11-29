@@ -103,6 +103,35 @@ object WebHolder {
         })();
     """.trimIndent()
 
+    // Supaya halaman mengira selalu "terlihat" (tidak menjeda saat di latar belakang)
+    // + cadangan: kalau lagu selesai dan tidak lanjut sendiri, tekan tombol Next
+    private val bgScript = """
+        (function () {
+          if (window.__ytBg) return;
+          window.__ytBg = true;
+          try {
+            Object.defineProperty(document, 'hidden', { get: function () { return false; }, configurable: true });
+            Object.defineProperty(document, 'visibilityState', { get: function () { return 'visible'; }, configurable: true });
+          } catch (e) {}
+          var stop = function (e) { e.stopImmediatePropagation(); };
+          document.addEventListener('visibilitychange', stop, true);
+          window.addEventListener('visibilitychange', stop, true);
+
+          document.addEventListener('ended', function (e) {
+            if (!e.target || e.target.tagName !== 'VIDEO') return;
+            setTimeout(function () {
+              var v = document.querySelector('video');
+              if (v && (v.ended || (v.paused && v.duration && v.currentTime >= v.duration - 1))) {
+                var n = document.querySelector('.next-button');
+                if (n) n.click();
+              }
+            }, 2500);
+          }, true);
+        })();
+    """.trimIndent()
+
+    private val pageScript = adScript + "\n" + bgScript
+
     /** Ambil WebView (buat kalau belum ada) dan pasangkan ke Activity. */
     fun attach(activity: Context): WebView {
         val existing = webView
@@ -129,6 +158,11 @@ object WebHolder {
         wv.post { wv.evaluateJavascript(js, null) }
     }
 
+    fun evaluate(js: String, cb: (String?) -> Unit) {
+        val wv = webView ?: return
+        wv.post { wv.evaluateJavascript(js) { cb(it) } }
+    }
+
     fun destroy() {
         webView?.let {
             (it.parent as? ViewGroup)?.removeView(it)
@@ -153,7 +187,7 @@ object WebHolder {
         }
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(wv, adScript, setOf(START_URL))
+            WebViewCompat.addDocumentStartJavaScript(wv, pageScript, setOf(START_URL))
         }
 
         wv.webChromeClient = WebChromeClient()
@@ -186,11 +220,11 @@ object WebHolder {
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                view.evaluateJavascript(adScript, null)
+                view.evaluateJavascript(pageScript, null)
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
-                view.evaluateJavascript(adScript, null)
+                view.evaluateJavascript(pageScript, null)
             }
         }
     }
