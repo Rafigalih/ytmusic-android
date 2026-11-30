@@ -408,6 +408,36 @@ object WebHolder {
 
           // --- menu kiri: sembunyikan "Buka Aplikasi", ubah "Koleksi" jadi lokal ---
           function isKoleksi(tx) { return /^(Koleksi|Library)( Lokal)?/i.test(tx) && tx.length < 16; }
+          function hideByText(selector, re) {
+            var els = document.querySelectorAll(selector);
+            for (var i = 0; i < els.length; i++) {
+              var tx = (els[i].textContent || '').trim();
+              if (tx.length < 40 && re.test(tx)) {
+                var target = (els[i].closest && els[i].closest('.sign-in-link, yt-button-renderer')) || els[i];
+                if (re.source.indexOf('Login') < 0) target = els[i];
+                target.style.display = 'none';
+              }
+            }
+          }
+
+          // Popup bawaan situs: "Buka di aplikasi YouTube Music" -> tekan "Lain kali" otomatis
+          function dismissAppPrompt() {
+            var pops = document.querySelectorAll('ytmusic-popup-container, tp-yt-paper-dialog, ytmusic-dialog');
+            for (var i = 0; i < pops.length; i++) {
+              var p = pops[i];
+              if (!/Buka di aplikasi|Open in the YouTube Music app|Open in app/i.test(p.textContent || '')) continue;
+              var lists = [p.querySelectorAll('button'), p.querySelectorAll('yt-button-renderer, tp-yt-paper-button, a')];
+              for (var j = 0; j < lists.length; j++) {
+                for (var k = 0; k < lists[j].length; k++) {
+                  if (/^(Lain kali|Not now|Maybe later|Tidak sekarang)/i.test((lists[j][k].textContent || '').trim())) {
+                    lists[j][k].click();
+                    return;
+                  }
+                }
+              }
+            }
+          }
+
           function cleanDrawer() {
             var es = document.querySelectorAll('ytmusic-guide-entry-renderer');
             for (var i = 0; i < es.length; i++) {
@@ -419,6 +449,15 @@ object WebHolder {
                 if (t && t.textContent.trim() !== 'Koleksi Lokal') t.textContent = 'Koleksi Lokal';
               }
             }
+            // tombol Login di bilah atas (berdasarkan tulisannya, bukan nama elemen)
+            hideByText('ytmusic-nav-bar a, ytmusic-nav-bar button, ytmusic-nav-bar yt-button-renderer, ytmusic-nav-bar tp-yt-paper-button',
+                       /^(Login|Sign in|Masuk)/i);
+            // menu titik tiga: Buka Aplikasi & Dapatkan Music Premium
+            hideByText('ytmusic-menu-popup-renderer ytmusic-menu-navigation-item-renderer, ' +
+                       'ytmusic-menu-popup-renderer ytmusic-menu-service-item-renderer, ' +
+                       'ytmusic-menu-popup-renderer tp-yt-paper-item',
+                       /^(Buka Aplikasi|Open app|Dapatkan Music Premium|Get Music Premium)/i);
+            dismissAppPrompt();
           }
 
           function inKoleksi(ev) {
