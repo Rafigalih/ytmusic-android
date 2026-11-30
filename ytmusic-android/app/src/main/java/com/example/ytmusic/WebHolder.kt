@@ -217,8 +217,8 @@ object WebHolder {
           var css = document.createElement('style');
           css.textContent =
             'ytmusic-guide-signin-promo-renderer{display:none!important}' +
-            '#ytl-fab{position:fixed;z-index:2147483000;width:42px;height:42px;border-radius:50%;border:0;' +
-              'background:rgba(40,40,40,.92);color:#fff;font-size:22px;display:none;align-items:center;justify-content:center;padding:0}' +
+            '#ytl-fab{position:fixed;z-index:2147483000;width:40px;height:40px;border-radius:50%;border:0;touch-action:none;' +
+              'background:rgba(40,40,40,.88);color:#fff;font-size:21px;display:none;align-items:center;justify-content:center;padding:0}' +
             '#ytl-toast{position:fixed;left:50%;bottom:140px;transform:translateX(-50%);z-index:2147483002;' +
               'background:#eee;color:#111;padding:10px 16px;border-radius:8px;font:14px Roboto,Arial,sans-serif;display:none}' +
             '#ytl-page{position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483001;background:#0b0b0b;color:#fff;' +
@@ -267,6 +267,7 @@ object WebHolder {
           fab.id = 'ytl-fab';
           fab.textContent = '\u2661';
           fab.addEventListener('click', function () {
+            if (fab.__justDragged) return;
             var t = currentTrack();
             if (!t) return;
             var l = load();
@@ -278,15 +279,51 @@ object WebHolder {
           });
           document.documentElement.appendChild(fab);
 
+          // posisi tombol: bisa digeser, disimpan di HP
+          var pos = null;
+          try { pos = JSON.parse(localStorage.getItem('yt_fab_pos') || 'null'); } catch (e) {}
+          function applyPos() {
+            var W = window.innerWidth, H = window.innerHeight;
+            var x = pos ? pos.x : W - 54;
+            var y = pos ? pos.y : H - 136;
+            x = Math.min(Math.max(0, x), W - 40);
+            y = Math.min(Math.max(0, y), H - 40);
+            fab.style.left = x + 'px';
+            fab.style.top = y + 'px';
+            fab.style.right = 'auto';
+            fab.style.bottom = 'auto';
+          }
+          var drag = null;
+          fab.addEventListener('touchstart', function (e) {
+            var t = e.touches[0];
+            var r = fab.getBoundingClientRect();
+            drag = { dx: t.clientX - r.left, dy: t.clientY - r.top, sx: t.clientX, sy: t.clientY, moved: false };
+          }, { passive: true });
+          fab.addEventListener('touchmove', function (e) {
+            if (!drag) return;
+            var t = e.touches[0];
+            if (Math.abs(t.clientX - drag.sx) + Math.abs(t.clientY - drag.sy) > 8) drag.moved = true;
+            if (drag.moved) {
+              pos = { x: t.clientX - drag.dx, y: t.clientY - drag.dy };
+              applyPos();
+              e.preventDefault();
+            }
+          }, { passive: false });
+          fab.addEventListener('touchend', function () {
+            if (drag && drag.moved) {
+              try { localStorage.setItem('yt_fab_pos', JSON.stringify(pos)); } catch (e) {}
+              fab.__justDragged = true;
+              setTimeout(function () { fab.__justDragged = false; }, 300);
+            }
+            drag = null;
+          }, { passive: true });
+          window.addEventListener('resize', applyPos);
+
           function refresh() {
             var t = currentTrack();
             if (!t) { fab.style.display = 'none'; return; }
             fab.style.display = 'flex';
-            var pp = document.querySelector('ytmusic-player-page');
-            var r = pp ? pp.getBoundingClientRect() : null;
-            var open = r && r.height > 300 && r.top < 100 && r.bottom > window.innerHeight * 0.5;
-            if (open) { fab.style.top = '8px'; fab.style.right = '56px'; fab.style.bottom = 'auto'; }
-            else { fab.style.top = 'auto'; fab.style.bottom = '78px'; fab.style.right = '12px'; }
+            if (!drag) applyPos();
             var s = isSaved(t.id);
             fab.textContent = s ? '\u2665' : '\u2661';
             fab.style.color = s ? '#ff4e6a' : '#fff';
