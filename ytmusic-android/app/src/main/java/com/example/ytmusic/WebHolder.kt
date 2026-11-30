@@ -177,6 +177,26 @@ object WebHolder {
           if (window.__ytLocal) return;
           window.__ytLocal = true;
 
+          // Jeda semua pemeriksaan berkala saat kolom teks sedang dipakai mengetik
+          window.__ytTyping = false;
+          window.__ytTypingAt = 0;
+          function isField(el) {
+            return el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+          }
+          function srcOf(ev) { return (ev.composedPath && ev.composedPath()[0]) || ev.target; }
+          document.addEventListener('focusin', function (ev) {
+            if (isField(srcOf(ev))) { window.__ytTyping = true; window.__ytTypingAt = Date.now(); }
+          }, true);
+          document.addEventListener('focusout', function (ev) {
+            if (isField(srcOf(ev))) window.__ytTyping = false;
+          }, true);
+          document.addEventListener('input', function (ev) {
+            if (isField(srcOf(ev))) { window.__ytTyping = true; window.__ytTypingAt = Date.now(); }
+          }, true);
+          function isTyping() {
+            return window.__ytTyping && (Date.now() - window.__ytTypingAt < 20000);
+          }
+
           var KEY = 'yt_local_collection';
           function load() { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) { return []; } }
           function store(l) { try { localStorage.setItem(KEY, JSON.stringify(l)); } catch (e) {} }
@@ -420,8 +440,17 @@ object WebHolder {
             }
           }
 
-          // Popup bawaan situs: "Buka di aplikasi YouTube Music" -> tekan "Lain kali" otomatis
+          // Popup bawaan situs: "Buka di aplikasi YouTube Music" -> tekan "Lain kali"
+          var lastDismiss = 0;
+          function visible(el) {
+            if (!el || !el.getBoundingClientRect) return false;
+            var r = el.getBoundingClientRect();
+            if (r.width < 20 || r.height < 10) return false;
+            var cs = window.getComputedStyle(el);
+            return cs.display !== 'none' && cs.visibility !== 'hidden';
+          }
           function dismissAppPrompt() {
+            if (Date.now() - lastDismiss < 4000) return;
             var pops = document.querySelectorAll('ytmusic-popup-container, tp-yt-paper-dialog, ytmusic-dialog');
             for (var i = 0; i < pops.length; i++) {
               var p = pops[i];
@@ -429,8 +458,10 @@ object WebHolder {
               var lists = [p.querySelectorAll('button'), p.querySelectorAll('yt-button-renderer, tp-yt-paper-button, a')];
               for (var j = 0; j < lists.length; j++) {
                 for (var k = 0; k < lists[j].length; k++) {
-                  if (/^(Lain kali|Not now|Maybe later|Tidak sekarang)/i.test((lists[j][k].textContent || '').trim())) {
-                    lists[j][k].click();
+                  var btn = lists[j][k];
+                  if (/^(Lain kali|Not now|Maybe later|Tidak sekarang)/i.test((btn.textContent || '').trim()) && visible(btn)) {
+                    lastDismiss = Date.now();
+                    btn.click();
                     return;
                   }
                 }
@@ -476,7 +507,11 @@ object WebHolder {
             }
           }, true);
 
-          setInterval(function () { cleanDrawer(); refresh(); }, 700);
+          setInterval(function () {
+            if (isTyping()) { fab.style.display = 'none'; return; }
+            cleanDrawer();
+            refresh();
+          }, 700);
         })();
     """.trimIndent()
 
