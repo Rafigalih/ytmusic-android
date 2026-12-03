@@ -368,6 +368,11 @@ object WebHolder {
             var sp = document.createElement('span');
             sp.className = 'sp';
             head.appendChild(back); head.appendChild(ttl); head.appendChild(sp);
+            var off = document.createElement('button');
+            off.className = 'play';
+            off.textContent = 'Musik Offline';
+            off.addEventListener('click', function () { location.href = 'ytoffline://open'; });
+            head.appendChild(off);
             var l = load();
             if (l.length) {
               var pa = document.createElement('button');
@@ -595,6 +600,12 @@ object WebHolder {
             override fun shouldOverrideUrlLoading(
                 view: WebView, request: WebResourceRequest
             ): Boolean {
+                if (request.url.scheme == "ytoffline") {
+                    view.context.startActivity(
+                        Intent(view.context, OfflineActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    return true
+                }
                 val host = request.url.host ?: ""
                 if (host == "accounts.google.com") return true // blokir halaman login
                 val internal = host.endsWith("youtube.com") || host.endsWith("google.com") ||
