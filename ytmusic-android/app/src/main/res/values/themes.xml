@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tema gelap permanen: latar, status bar, dan bilah navigasi sistem sama dengan halaman YT Music,
+         sehingga tidak ada kilatan putih saat aplikasi dibuka / halaman dimuat. -->
+    <style name="Theme.YTMusic" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/app_bg</item>
+        <item name="android:statusBarColor">@color/app_bg</item>
+        <item name="android:navigationBarColor">@color/app_bg</item>
+        <item name="colorAccent">@color/app_accent</item>
+        <item name="android:windowContentTransitions">false</item>
+    </style>
+</resources>
