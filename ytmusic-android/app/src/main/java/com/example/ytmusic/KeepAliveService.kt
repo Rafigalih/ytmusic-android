@@ -98,8 +98,16 @@ class KeepAliveService : Service() {
     private val poll = object : Runnable {
         override fun run() {
             WebHolder.evaluate(STATE_JS) { raw -> parse(raw) }
-            handler.postDelayed(this, 1500)
+            // Sedang main / aplikasi terlihat: rapat. Jeda di latar belakang: jarang (hemat baterai).
+            handler.postDelayed(this, if (playing || appVisible) 1500L else 4000L)
         }
+    }
+
+    // Setelah tombol notifikasi/layar kunci ditekan, segarkan status segera (bukan menunggu giliran berikutnya)
+    private fun pollSoon() {
+        if (!polling) return
+        handler.removeCallbacks(poll)
+        handler.postDelayed(poll, 350)
     }
 
     override fun onCreate() {
@@ -110,10 +118,10 @@ class KeepAliveService : Service() {
 
         session = MediaSession(this, "YTMusicSession").apply {
             setCallback(object : MediaSession.Callback() {
-                override fun onPlay() { if (!playing) WebHolder.run(TOGGLE_JS) }
-                override fun onPause() { if (playing) WebHolder.run(TOGGLE_JS) }
-                override fun onSkipToNext() { WebHolder.run(NEXT_JS) }
-                override fun onSkipToPrevious() { WebHolder.run(PREV_JS) }
+                override fun onPlay() { if (!playing) WebHolder.run(TOGGLE_JS); pollSoon() }
+                override fun onPause() { if (playing) WebHolder.run(TOGGLE_JS); pollSoon() }
+                override fun onSkipToNext() { WebHolder.run(NEXT_JS); pollSoon() }
+                override fun onSkipToPrevious() { WebHolder.run(PREV_JS); pollSoon() }
                 override fun onSeekTo(position: Long) { seekTo(position) }
                 override fun onFastForward() { seekTo(pos + 10_000L) }
                 override fun onRewind() { seekTo(pos - 10_000L) }
@@ -128,9 +136,9 @@ class KeepAliveService : Service() {
                 stopAll()
                 return START_NOT_STICKY
             }
-            ACTION_PLAY_PAUSE -> WebHolder.run(TOGGLE_JS)
-            ACTION_NEXT -> WebHolder.run(NEXT_JS)
-            ACTION_PREV -> WebHolder.run(PREV_JS)
+            ACTION_PLAY_PAUSE -> { WebHolder.run(TOGGLE_JS); pollSoon() }
+            ACTION_NEXT -> { WebHolder.run(NEXT_JS); pollSoon() }
+            ACTION_PREV -> { WebHolder.run(PREV_JS); pollSoon() }
             ACTION_CONTINUE -> {
                 WebHolder.run(PLAY_JS)
                 playedMs = 0L
@@ -325,7 +333,8 @@ class KeepAliveService : Service() {
     private fun stopAll() {
         handler.removeCallbacks(poll)
         polling = false
-        WebHolder.destroy()
+        cancelAsk()
+        WebHolder.destroy()   // kalau aplikasi sedang terbuka, Activity ikut ditutup (lewat WebHolder.onLost)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
