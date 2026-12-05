@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_background">#FFFFFF</color>
+    <color name="app_bg">#0F0F0F</color>
+    <color name="app_accent">#FF0033</color>
 </resources>
