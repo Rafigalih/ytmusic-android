@@ -114,6 +114,9 @@ class KeepAliveService : Service() {
                 override fun onPause() { if (playing) WebHolder.run(TOGGLE_JS) }
                 override fun onSkipToNext() { WebHolder.run(NEXT_JS) }
                 override fun onSkipToPrevious() { WebHolder.run(PREV_JS) }
+                override fun onSeekTo(position: Long) { seekTo(position) }
+                override fun onFastForward() { seekTo(pos + 10_000L) }
+                override fun onRewind() { seekTo(pos - 10_000L) }
             })
             isActive = true
         }
@@ -224,13 +227,24 @@ class KeepAliveService : Service() {
         getSystemService(NotificationManager::class.java).cancel(ASK_NOTIF_ID)
     }
 
+    // Geser posisi lagu (dari bilah progres di notifikasi / layar kunci / panel kontrol)
+    private fun seekTo(positionMs: Long) {
+        val max = if (dur > 0L) dur else Long.MAX_VALUE
+        val target = positionMs.coerceIn(0L, max)
+        WebHolder.run("var v=document.querySelector('video'); if(v) v.currentTime=" + (target / 1000.0) + ";")
+        pos = target
+        publish()
+    }
+
     private fun publish() {
         session?.setPlaybackState(
             PlaybackState.Builder()
                 .setActions(
                     PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
                         PlaybackState.ACTION_PLAY_PAUSE or
-                        PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                        PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                        PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_REWIND or
+                        PlaybackState.ACTION_FAST_FORWARD
                 )
                 .setState(
                     if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
