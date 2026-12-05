@@ -5,9 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.MutableContextWrapper
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -28,16 +32,36 @@ object WebHolder {
 
     private var webView: WebView? = null
     private var wrapper: MutableContextWrapper? = null
+    private var docStartInjected = false
+
+    private val main = Handler(Looper.getMainLooper())
 
     val isAlive: Boolean get() = webView != null
 
     // true = halaman ada di paling atas (tarik-untuk-segarkan boleh aktif); diisi script halaman
     @Volatile var atTop: Boolean = true
 
+    // Callback ke Activity. Diisi di onStart dan DILEPAS di onStop supaya Activity tidak bocor.
+    @Volatile var onNav: ((String) -> Unit)? = null          // tab aktif berubah: home / search / library
+    @Volatile var onProgress: ((Int) -> Unit)? = null        // 0..100 progres muat halaman
+    @Volatile var onPageDone: (() -> Unit)? = null           // halaman selesai dimuat
+    @Volatile var onTick: (() -> Unit)? = null               // getaran halus untuk interaksi di halaman
+    @Volatile var onLost: ((Boolean) -> Unit)? = null        // WebView hilang; true = buat ulang, false = tutup
+
     class ScrollBridge {
         @JavascriptInterface
         fun setAtTop(v: Boolean) {
             WebHolder.atTop = v
+        }
+
+        @JavascriptInterface
+        fun setNav(s: String) {
+            WebHolder.main.post { WebHolder.onNav?.invoke(s) }
+        }
+
+        @JavascriptInterface
+        fun tick() {
+            WebHolder.main.post { WebHolder.onTick?.invoke() }
         }
     }
 
@@ -55,10 +79,11 @@ object WebHolder {
           window.__ytAdBlock = true;
 
           var KEYS = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams'];
+          var stripped = false;
           function strip(o) {
             if (!o || typeof o !== 'object') return o;
             for (var i = 0; i < KEYS.length; i++) {
-              if (KEYS[i] in o) { try { delete o[KEYS[i]]; } catch (e) {} }
+              if (KEYS[i] in o) { try { delete o[KEYS[i]]; stripped = true; } catch (e) {} }
             }
             return o;
           }
@@ -78,41 +103,48 @@ object WebHolder {
           var origFetch = window.fetch;
           window.fetch = function () {
             var args = arguments;
-            return origFetch.apply(this, args).then(function (resp) {
+            var p = origFetch.apply(this, args);
+            var url = '';
+            try { url = (typeof args[0] === 'string') ? args[0] : ((args[0] && args[0].url) || ''); } catch (e) {}
+            if (url.indexOf('/youtubei/v1/player') === -1 && url.indexOf('/youtubei/v1/next') === -1) return p;
+            return p.then(function (resp) {
               try {
-                var url = (typeof args[0] === 'string') ? args[0] : ((args[0] && args[0].url) || '');
-                if (url.indexOf('/youtubei/v1/player') !== -1 || url.indexOf('/youtubei/v1/next') !== -1) {
-                  return resp.clone().json().then(function (j) {
-                    strip(j);
-                    try {
-                      var th = j && j.videoDetails && j.videoDetails.thumbnail && j.videoDetails.thumbnail.thumbnails;
-                      if (th && th.length) window.__ytCover = th[th.length - 1].url;
-                    } catch (e) {}
-                    try {
-                      var vd = j && j.videoDetails;
-                      var sd = j && j.streamingData;
-                      if (vd && vd.videoId) window.__ytVideoId = vd.videoId;
-                      var skipIds = [];
-                      try { skipIds = JSON.parse(localStorage.getItem('yt_nofilter') || '[]'); } catch (e2) {}
-                      var isClip = vd && typeof vd.musicVideoType === 'string' &&
-                                   vd.musicVideoType !== 'MUSIC_VIDEO_TYPE_ATV';
-                      if (window.__AUDIO_ONLY && isClip && sd && sd.adaptiveFormats &&
-                          skipIds.indexOf(vd.videoId) < 0) {
-                        var aud = sd.adaptiveFormats.filter(function (f) {
-                          return f.mimeType && f.mimeType.indexOf('audio/') === 0;
-                        });
-                        if (aud.length) {
-                          sd.adaptiveFormats = aud;
-                          if (sd.formats) sd.formats = [];
-                          window.__ytFiltered = vd.videoId;
-                        }
+                return resp.clone().json().then(function (j) {
+                  stripped = false;
+                  strip(j);
+                  var changed = stripped;
+                  try {
+                    var th = j && j.videoDetails && j.videoDetails.thumbnail && j.videoDetails.thumbnail.thumbnails;
+                    if (th && th.length) window.__ytCover = th[th.length - 1].url;
+                  } catch (e) {}
+                  try {
+                    var vd = j && j.videoDetails;
+                    var sd = j && j.streamingData;
+                    if (vd && vd.videoId) window.__ytVideoId = vd.videoId;
+                    var skipIds = [];
+                    try { skipIds = JSON.parse(localStorage.getItem('yt_nofilter') || '[]'); } catch (e2) {}
+                    var isClip = vd && typeof vd.musicVideoType === 'string' &&
+                                 vd.musicVideoType !== 'MUSIC_VIDEO_TYPE_ATV';
+                    if (window.__AUDIO_ONLY && isClip && sd && sd.adaptiveFormats &&
+                        skipIds.indexOf(vd.videoId) < 0) {
+                      var aud = sd.adaptiveFormats.filter(function (f) {
+                        return f.mimeType && f.mimeType.indexOf('audio/') === 0;
+                      });
+                      if (aud.length) {
+                        sd.adaptiveFormats = aud;
+                        if (sd.formats) sd.formats = [];
+                        window.__ytFiltered = vd.videoId;
+                        changed = true;
                       }
-                    } catch (e) {}
-                    return new Response(JSON.stringify(j), {
-                      status: resp.status, statusText: resp.statusText, headers: resp.headers
-                    });
-                  }).catch(function () { return resp; });
-                }
+                    }
+                  } catch (e) {}
+                  // Tidak ada yang diubah (mis. respons /next yang besar): kembalikan aslinya,
+                  // tidak perlu serialisasi ulang di thread utama.
+                  if (!changed) return resp;
+                  return new Response(JSON.stringify(j), {
+                    status: resp.status, statusText: resp.statusText, headers: resp.headers
+                  });
+                }).catch(function () { return resp; });
               } catch (e) {}
               return resp;
             });
@@ -139,7 +171,7 @@ object WebHolder {
             } else if (mutedByUs) {
               video.muted = false; mutedByUs = false;
             }
-          }, 300);
+          }, 400);
         })();
     """.trimIndent()
 
@@ -168,8 +200,9 @@ object WebHolder {
             }, 2500);
           }, true);
           // Mode audio: tampilkan sampul lagu di area video yang kosong
+          // (hanya perlu saat aplikasi terlihat; di latar belakang dilewati supaya hemat baterai)
           setInterval(function () {
-            if (!window.__AUDIO_ONLY) return;
+            if (!window.__AUDIO_ONLY || window.__ytActive === false) return;
             var v = document.querySelector('video');
             if (!v) return;
             var img = document.querySelector('ytmusic-player-bar img.image');
@@ -187,6 +220,10 @@ object WebHolder {
         (function () {
           if (window.__ytLocal) return;
           window.__ytLocal = true;
+
+          function active() { return window.__ytActive !== false; }
+          function kickNav() { setTimeout(function () { if (window.__ytPushNav) window.__ytPushNav(); }, 30); }
+          function tick() { try { AndroidBridge.tick(); } catch (e) {} }
 
           // Jeda semua pemeriksaan berkala saat kolom teks sedang dipakai mengetik
           window.__ytTyping = false;
@@ -228,43 +265,84 @@ object WebHolder {
               }
             } catch (e) {}
           }
+          var RE_ERR = /tidak didukung|Terjadi error|not supported|error occurred/i;
+
+          // Pemeriksaan ringan yang dipicu perubahan halaman (ditahan 250 md), BUKAN pemindaian tiap node.
+          // Sebelumnya setiap node baru dibaca textContent-nya saat halaman dirender -> berat dan membuat patah-patah.
+          var added = [];
+          var pending = false;
+          function schedule() {
+            if (pending) return;
+            pending = true;
+            setTimeout(maintain, 250);
+          }
+          function scanErrors() {
+            var list = added;
+            added = [];
+            if (!window.__ytFiltered) return;
+            for (var i = 0; i < list.length; i++) {
+              var n = list[i];
+              if (!n.isConnected || n.children.length > 12) continue;
+              var tx = n.textContent;
+              if (tx && tx.length < 400 && RE_ERR.test(tx)) { heal(); return; }
+            }
+          }
           if (document.documentElement) {
             new MutationObserver(function (muts) {
-              if (!window.__ytFiltered) return;
-              for (var i = 0; i < muts.length; i++) {
-                var nodes = muts[i].addedNodes;
-                for (var k = 0; k < nodes.length; k++) {
-                  var n = nodes[k];
-                  if (n.nodeType === 1 && n.textContent && n.textContent.length < 400 &&
-                      /tidak didukung|Terjadi error|not supported|error occurred/i.test(n.textContent)) {
-                    heal(); return;
+              if (window.__ytFiltered) {
+                for (var i = 0; i < muts.length && added.length < 60; i++) {
+                  var nodes = muts[i].addedNodes;
+                  for (var k = 0; k < nodes.length && added.length < 60; k++) {
+                    if (nodes[k].nodeType === 1) added.push(nodes[k]);
                   }
                 }
               }
+              schedule();
             }).observe(document.documentElement, { childList: true, subtree: true });
           }
+          // Gagal memutar (format tidak didukung / sumber rusak) -> sembuhkan juga
+          document.addEventListener('error', function (e) {
+            var t = e.target;
+            if (window.__ytFiltered && t && t.tagName === 'VIDEO' && t.error &&
+                (t.error.code === 3 || t.error.code === 4)) heal();
+          }, true);
 
           // --- gaya ---
           var css = document.createElement('style');
           css.textContent =
             'ytmusic-guide-signin-promo-renderer{display:none!important}' +
+            'html{-webkit-tap-highlight-color:transparent}' +
             '#ytl-fab{position:fixed;z-index:2147483000;width:40px;height:40px;border-radius:50%;border:0;touch-action:none;' +
-              'background:rgba(40,40,40,.88);color:#fff;font-size:21px;display:none;align-items:center;justify-content:center;padding:0}' +
+              'background:rgba(40,40,40,.88);color:#fff;font-size:21px;display:none;align-items:center;justify-content:center;padding:0;' +
+              'transition:background .2s,color .2s}' +
+            '#ytl-fab:active{background:rgba(75,75,75,.95)}' +
             '#ytl-toast{position:fixed;left:50%;bottom:140px;transform:translateX(-50%);z-index:2147483002;' +
-              'background:#eee;color:#111;padding:10px 16px;border-radius:8px;font:14px Roboto,Arial,sans-serif;display:none}' +
+              'background:#eee;color:#111;padding:10px 16px;border-radius:8px;font:14px Roboto,Arial,sans-serif;' +
+              'opacity:0;visibility:hidden;pointer-events:none;transition:opacity .2s,visibility 0s linear .2s}' +
+            '#ytl-toast.show{opacity:1;visibility:visible;transition:opacity .2s,visibility 0s}' +
             '#ytl-page{position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483001;background:#0b0b0b;color:#fff;' +
-              'display:none;overflow-y:auto;font-family:Roboto,Arial,sans-serif}' +
-            '#ytl-head{position:sticky;top:0;background:#0b0b0b;padding:14px 12px;display:flex;align-items:center;gap:8px;' +
+              'overflow-y:auto;font-family:Roboto,Arial,sans-serif;overscroll-behavior:contain;' +
+              'visibility:hidden;opacity:0;transform:translateY(28px);' +
+              'transition:transform .3s cubic-bezier(.2,.8,.2,1),opacity .22s ease,visibility 0s linear .3s}' +
+            '#ytl-page.open{visibility:visible;opacity:1;transform:none;' +
+              'transition:transform .3s cubic-bezier(.2,.8,.2,1),opacity .22s ease,visibility 0s}' +
+            '#ytl-head{position:sticky;top:0;z-index:1;background:#0b0b0b;padding:14px 12px;display:flex;align-items:center;gap:8px;' +
               'font-size:19px;font-weight:600;border-bottom:1px solid #222}' +
-            '#ytl-head button{background:none;border:0;color:#fff;font-size:22px;padding:4px 8px}' +
+            '#ytl-head button{background:none;border:0;color:#fff;font-size:22px;padding:4px 8px;transition:opacity .15s}' +
+            '#ytl-head button:active{opacity:.55}' +
             '#ytl-head .sp{flex:1}' +
             '#ytl-head .play{font-size:14px;background:#fff;color:#000;border-radius:18px;padding:8px 14px}' +
-            '.ytl-item{display:flex;align-items:center;gap:12px;padding:10px 16px}' +
+            '.ytl-item{display:flex;align-items:center;gap:12px;padding:10px 16px;' +
+              'transition:background .15s,opacity .18s,transform .18s;animation:ytlRow .28s ease-out backwards}' +
+            '.ytl-item:active{background:#1a1a1a}' +
+            '.ytl-item.gone{opacity:0;transform:translateX(32px)}' +
+            '@keyframes ytlRow{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}' +
             '.ytl-item img{width:50px;height:50px;border-radius:4px;object-fit:cover;background:#222}' +
             '.ytl-item .t{flex:1;min-width:0}' +
             '.ytl-item .t b{display:block;font-weight:500;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
             '.ytl-item .t span{color:#aaa;font-size:13px}' +
             '.ytl-del{background:none;border:0;color:#888;font-size:20px;padding:6px 10px}' +
+            '.ytl-del:active{color:#fff}' +
             '.ytl-empty{padding:40px 24px;color:#aaa;text-align:center;line-height:1.5}';
           (document.head || document.documentElement).appendChild(css);
 
@@ -274,9 +352,9 @@ object WebHolder {
           var toastTimer = null;
           function toast(msg) {
             toastEl.textContent = msg;
-            toastEl.style.display = 'block';
+            toastEl.classList.add('show');
             clearTimeout(toastTimer);
-            toastTimer = setTimeout(function () { toastEl.style.display = 'none'; }, 1800);
+            toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 1800);
           }
 
           // --- info lagu yang sedang diputar ---
@@ -293,6 +371,8 @@ object WebHolder {
             return { id: id, title: title, artist: artist, thumb: thumb };
           }
 
+          var isOpen = false;
+
           // --- tombol simpan (hati) ---
           var fab = document.createElement('button');
           fab.id = 'ytl-fab';
@@ -306,7 +386,9 @@ object WebHolder {
             for (var i = 0; i < l.length; i++) { if (l[i].id === t.id) idx = i; }
             if (idx >= 0) { l.splice(idx, 1); store(l); toast('Dihapus dari Koleksi'); }
             else { l.unshift(t); store(l); toast('Disimpan ke Koleksi'); }
+            tick();
             refresh();
+            try { fab.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.3)' }, { transform: 'scale(1)' }], { duration: 240, easing: 'ease-out' }); } catch (e) {}
           });
           document.documentElement.appendChild(fab);
 
@@ -351,7 +433,7 @@ object WebHolder {
           window.addEventListener('resize', applyPos);
 
           function refresh() {
-            var t = currentTrack();
+            var t = isOpen ? null : currentTrack();
             if (!t) { fab.style.display = 'none'; return; }
             fab.style.display = 'flex';
             if (!drag) applyPos();
@@ -365,7 +447,34 @@ object WebHolder {
           page.id = 'ytl-page';
           document.documentElement.appendChild(page);
 
-          function play(id) { location.href = 'https://music.youtube.com/watch?v=' + id; }
+          // Putar tanpa memuat ulang seluruh situs (lebih cepat & musik tidak putus total).
+          // Kalau cara halus gagal (alamat tidak berpindah), pakai cara lama: muat ulang halaman.
+          function play(id) {
+            closePage();
+            var curId = new URLSearchParams(location.search).get('v');
+            if (curId === id && location.pathname === '/watch') {
+              var v0 = document.querySelector('video');
+              if (v0 && v0.paused) { try { v0.play(); } catch (e) {} }
+              return;
+            }
+            try {
+              var app = document.querySelector('ytmusic-app');
+              if (app) {
+                app.dispatchEvent(new CustomEvent('yt-navigate', {
+                  bubbles: true, composed: true,
+                  detail: { endpoint: {
+                    commandMetadata: { webCommandMetadata: { url: '/watch?v=' + id, webPageType: 'WEB_PAGE_TYPE_WATCH' } },
+                    watchEndpoint: { videoId: id }
+                  } }
+                }));
+              }
+            } catch (e) {}
+            setTimeout(function () {
+              if (new URLSearchParams(location.search).get('v') !== id) {
+                location.href = 'https://music.youtube.com/watch?v=' + id;
+              }
+            }, 1500);
+          }
 
           function render() {
             page.textContent = '';
@@ -384,7 +493,8 @@ object WebHolder {
               var pa = document.createElement('button');
               pa.className = 'play';
               pa.textContent = 'Putar';
-              pa.addEventListener('click', function () { play(l[0].id); });
+              // baca ulang daftar saat diketuk, supaya tidak memutar lagu yang sudah dihapus
+              pa.addEventListener('click', function () { var c = load(); if (c.length) play(c[0].id); });
               head.appendChild(pa);
             }
             page.appendChild(head);
@@ -396,10 +506,12 @@ object WebHolder {
               page.appendChild(em);
               return;
             }
-            l.forEach(function (it) {
+            l.forEach(function (it, idx) {
               var row = document.createElement('div');
               row.className = 'ytl-item';
+              row.style.animationDelay = (Math.min(idx, 10) * 22) + 'ms';
               var im = document.createElement('img');
+              im.decoding = 'async';
               if (it.thumb) im.src = it.thumb;
               var tx = document.createElement('div');
               tx.className = 't';
@@ -414,7 +526,11 @@ object WebHolder {
               del.addEventListener('click', function (ev) {
                 ev.stopPropagation();
                 store(load().filter(function (x) { return x.id !== it.id; }));
-                render();
+                row.classList.add('gone');
+                setTimeout(function () {
+                  if (row.parentNode) row.parentNode.removeChild(row);
+                  if (!load().length) render();
+                }, 190);
               });
               row.addEventListener('click', function () { play(it.id); });
               row.appendChild(im); row.appendChild(tx); row.appendChild(del);
@@ -423,19 +539,29 @@ object WebHolder {
           }
 
           function openPage() {
+            if (isOpen) return;   // sudah terbuka: jangan render ulang (animasi masuk tidak berulang)
             try {
               var d = document.querySelector('tp-yt-app-drawer');
               if (d && d.opened) { if (d.close) d.close(); else d.opened = false; }
             } catch (e) {}
             render();
-            page.style.display = 'block';
+            page.scrollTop = 0;
+            isOpen = true;
             fab.style.display = 'none';
+            void page.offsetWidth; // paksa gaya awal terhitung dulu supaya animasi masuk berjalan
+            page.classList.add('open');
+            kickNav();
           }
-          function closePage() { page.style.display = 'none'; refresh(); }
+          function closePage() {
+            isOpen = false;
+            page.classList.remove('open');
+            refresh();
+            kickNav();
+          }
           window.__ytlOpen = openPage;
-          window.__ytlIsOpen = function () { return page.style.display === 'block'; };
+          window.__ytlIsOpen = function () { return isOpen; };
           window.__ytlClose = function () {
-            if (page.style.display === 'block') { closePage(); return true; }
+            if (isOpen) { closePage(); return true; }
             return false;
           };
 
@@ -520,11 +646,17 @@ object WebHolder {
             }
           }, true);
 
-          setInterval(function () {
-            if (isTyping()) { fab.style.display = 'none'; return; }
+          function maintain() {
+            pending = false;
+            if (!active()) { added = []; return; }          // aplikasi di latar belakang: tidak perlu merapikan tampilan
+            if (isTyping()) { fab.style.display = 'none'; added = []; return; }
             cleanDrawer();
             refresh();
-          }, 700);
+            scanErrors();
+          }
+          // jaring pengaman (hal yang tidak memicu perubahan DOM, mis. pindah lagu lewat alamat)
+          setInterval(schedule, 1500);
+          schedule();
         })();
     """.trimIndent()
 
@@ -533,28 +665,111 @@ object WebHolder {
         (function () {
           if (window.__ytNavInit) return;
           window.__ytNavInit = true;
+          if (window.__ytActive === undefined) window.__ytActive = true;
+
+          function deepActive() {
+            var a = document.activeElement;
+            while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+            return a;
+          }
 
           // --- posisi gulir -> tarik-untuk-segarkan native hanya aktif saat halaman di paling atas ---
-          function report(v) { try { AndroidBridge.setAtTop(!!v); } catch (e) {} }
+          var lastTopReported = null;
+          function report(v) {
+            v = !!v;
+            if (v === lastTopReported) return;
+            lastTopReported = v;
+            try { AndroidBridge.setAtTop(v); } catch (e) {}
+          }
           var innerTop = true;
           var lastUrl = location.href;
-          window.addEventListener('scroll', function (e) {
-            var t = e.target;
-            var el = (t === document || t === window) ? (document.scrollingElement || document.documentElement) : t;
-            if (!el || !el.scrollHeight || (el.scrollHeight - el.clientHeight) < 50) return;
-            innerTop = (el.scrollTop || 0) <= 2;
-          }, true);
           function computeTop() {
             if (location.href !== lastUrl) { lastUrl = location.href; innerTop = true; }
             if (location.pathname === '/watch') return false;
             if (window.__ytlIsOpen && window.__ytlIsOpen()) return false;
-            var a = document.activeElement;
+            var a = deepActive();
             if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) return false;
             var se = document.scrollingElement || document.documentElement;
             if ((se.scrollTop || 0) > 2) return false;
             return innerTop;
           }
-          setInterval(function () { report(computeTop()); }, 400);
+          // Dilaporkan LANGSUNG saat menggulir / menyentuh (bukan hanya tiap 400 md) supaya
+          // tarik-untuk-segarkan tidak salah aktif ketika jari menarik ke bawah di tengah daftar.
+          var raf = 0;
+          function scheduleTop() {
+            if (raf) return;
+            raf = requestAnimationFrame(function () { raf = 0; report(computeTop()); });
+          }
+          window.addEventListener('scroll', function (e) {
+            var t = e.target;
+            var el = (t === document || t === window) ? (document.scrollingElement || document.documentElement) : t;
+            if (el && el.scrollHeight && (el.scrollHeight - el.clientHeight) >= 50) innerTop = (el.scrollTop || 0) <= 2;
+            scheduleTop();
+          }, true);
+          window.addEventListener('touchstart', function () { report(computeTop()); }, { capture: true, passive: true });
+
+          // --- tab aktif di bilah bawah: DIKIRIM ke native saat berubah (tidak lagi ditanya tiap 700 md) ---
+          function navState() {
+            if (window.__ytlIsOpen && window.__ytlIsOpen()) return 'library';
+            var a = deepActive();
+            if (a && a.tagName === 'INPUT') return 'search';
+            var p = location.pathname || '';
+            if (p.indexOf('/search') === 0) return 'search';
+            if (p.indexOf('/library') === 0) return 'library';
+            return 'home';
+          }
+          var lastNav = '';
+          function pushNav() {
+            var s = navState();
+            if (s === lastNav) return;
+            lastNav = s;
+            try { AndroidBridge.setNav(s); } catch (e) {}
+          }
+          window.__navState = navState;
+          window.__ytPushNav = pushNav;
+          window.__ytResync = function () {
+            lastNav = '';
+            lastTopReported = null;
+            pushNav();
+            report(computeTop());
+          };
+          function kick() { setTimeout(function () { pushNav(); report(computeTop()); }, 30); }
+          ['focusin', 'focusout', 'popstate', 'yt-navigate-finish'].forEach(function (n) {
+            document.addEventListener(n, kick, true);
+            window.addEventListener(n, kick, true);
+          });
+          ['pushState', 'replaceState'].forEach(function (m) {
+            var orig = history[m];
+            if (!orig) return;
+            history[m] = function () {
+              var r = orig.apply(this, arguments);
+              kick();
+              return r;
+            };
+          });
+
+          // --- transisi halus: halaman baru memudar masuk (tanpa transform, supaya elemen fixed aman) ---
+          var lastFade = 0;
+          function fadeIn() {
+            var now = Date.now();
+            if (now - lastFade < 400) return;
+            if (location.pathname === '/watch') return;
+            lastFade = now;
+            var el = document.querySelector('ytmusic-pages') || document.querySelector('ytmusic-page-manager');
+            if (!el || !el.animate) return;
+            try { el.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' }); } catch (e) {}
+          }
+          document.addEventListener('yt-navigate-finish', fadeIn, true);
+          window.addEventListener('yt-navigate-finish', fadeIn, true);
+
+          // jaring pengaman ringan (hanya saat aplikasi terlihat)
+          var lastHref = location.href;
+          setInterval(function () {
+            if (window.__ytActive === false) return;
+            if (location.href !== lastHref) { lastHref = location.href; fadeIn(); }
+            report(computeTop());
+            pushNav();
+          }, 800);
 
           // --- posisi tombol di bilah atas (untuk "ketukan nyata" dari bilah bawah) ---
           window.__rectOf = function (kind) {
@@ -594,12 +809,46 @@ object WebHolder {
             }
           };
 
-          // Tab mana yang aktif di bilah bawah
-          window.__navState = function () {
-            if (window.__ytlIsOpen && window.__ytlIsOpen()) return 'library';
-            var a = document.activeElement;
-            if (a && a.tagName === 'INPUT') return 'search';
-            return 'home';
+          // Fokuskan kolom cari; mengembalikan 1 kalau sudah benar-benar terfokus (native lalu menampilkan keyboard)
+          window.__ytFocusSearch = function () {
+            var a = deepActive();
+            if (a && a.tagName === 'INPUT') return 1;
+            var inp = document.querySelector('ytmusic-search-box input') || document.querySelector('ytmusic-nav-bar input');
+            if (inp) { try { inp.focus(); } catch (e) {} }
+            a = deepActive();
+            return (a && a.tagName === 'INPUT') ? 1 : 0;
+          };
+
+          // Ketuk tab Beranda saat sudah di Beranda -> gulir halus ke paling atas (seperti aplikasi resmi)
+          window.__ytScrollTop = function () {
+            if (location.pathname === '/watch') return 0;
+            var done = 0;
+            var se = document.scrollingElement || document.documentElement;
+            if (se && (se.scrollTop || 0) > 2) {
+              try { se.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { se.scrollTop = 0; }
+              done = 1;
+            }
+            var el = document.elementFromPoint(Math.floor(window.innerWidth / 2), Math.floor(window.innerHeight / 3));
+            var guard = 0;
+            while (el && el !== document.body && el !== document.documentElement && guard++ < 60) {
+              if ((el.scrollHeight - el.clientHeight) > 50 && (el.scrollTop || 0) > 2) {
+                try { el.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { el.scrollTop = 0; }
+                done = 1;
+                break;
+              }
+              el = el.parentElement || (el.getRootNode && el.getRootNode().host) || null;
+            }
+            return done;
+          };
+
+          // Tombol Kembali: tutup Koleksi Lokal atau menu kiri dulu sebelum mundur halaman. 1 = sudah ditangani.
+          window.__ytBack = function () {
+            if (window.__ytlClose && window.__ytlClose()) return 1;
+            try {
+              var d = document.querySelector('tp-yt-app-drawer');
+              if (d && d.opened) { if (d.close) d.close(); else d.opened = false; return 1; }
+            } catch (e) {}
+            return 0;
           };
 
           // Segarkan: kalau musik sedang main jangan muat ulang (supaya tidak terputus)
@@ -610,7 +859,8 @@ object WebHolder {
               history.replaceState({}, '', location.pathname + location.search);
               window.dispatchEvent(new PopStateEvent('popstate', { state: {} }));
             } catch (e) {}
-            if (!playing) location.reload();
+            if (!playing) { location.reload(); return 'reload'; }
+            return 'soft';
           };
         })();
     """.trimIndent()
@@ -649,13 +899,15 @@ object WebHolder {
         wv.post { wv.evaluateJavascript(js) { cb(it) } }
     }
 
-    fun destroy() {
+    /** @param restart true = WebView mati tak terduga (Activity yang terlihat membuat ulang); false = dihentikan pengguna. */
+    fun destroy(restart: Boolean = false) {
         webView?.let {
             (it.parent as? ViewGroup)?.removeView(it)
             it.destroy()
         }
         webView = null
         wrapper = null
+        main.post { onLost?.invoke(restart) }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -665,19 +917,35 @@ object WebHolder {
             setAcceptThirdPartyCookies(wv, true)
         }
 
+        // Latar gelap sejak awal: tidak ada kilatan putih saat memuat / berpindah halaman
+        wv.setBackgroundColor(0xFF0F0F0F.toInt())
+        // Hilangkan efek tarik-regang bawaan WebView supaya tidak bentrok dengan tarik-untuk-segarkan
+        wv.overScrollMode = View.OVER_SCROLL_NEVER
+        wv.isVerticalScrollBarEnabled = false
+        wv.isHorizontalScrollBarEnabled = false
+
         wv.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
+            setSupportZoom(false)
+            builtInZoomControls = false
+            displayZoomControls = false
             userAgentString = userAgentString.replace("; wv", "")
         }
 
+        docStartInjected = false
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(wv, pageScript, setOf(START_URL))
+            docStartInjected = true
         }
 
         wv.addJavascriptInterface(ScrollBridge(), "AndroidBridge")
-        wv.webChromeClient = WebChromeClient()
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView, newProgress: Int) {
+                onProgress?.invoke(newProgress)
+            }
+        }
         wv.webViewClient = object : WebViewClient() {
 
             override fun shouldInterceptRequest(
@@ -693,26 +961,53 @@ object WebHolder {
                 } else null
             }
 
+            private fun isDomain(host: String, domain: String) =
+                host == domain || host.endsWith(".$domain")
+
             override fun shouldOverrideUrlLoading(
                 view: WebView, request: WebResourceRequest
             ): Boolean {
-                val host = request.url.host ?: ""
+                val scheme = request.url.scheme ?: ""
+                // intent://, market://, vnd.youtube:// dst. tidak ada penanganannya -> dulu bisa membuat aplikasi crash
+                if (scheme != "http" && scheme != "https") return true
+                val host = (request.url.host ?: "").lowercase()
                 if (host == "accounts.google.com") return true // blokir halaman login
-                val internal = host.endsWith("youtube.com") || host.endsWith("google.com") ||
-                    host.endsWith("gstatic.com")
+                // Cocokkan domain dengan benar ("evilyoutube.com" tidak lagi dianggap youtube.com)
+                val internal = isDomain(host, "youtube.com") || isDomain(host, "google.com") ||
+                    isDomain(host, "gstatic.com")
                 if (internal) return false
-                view.context.startActivity(
-                    Intent(Intent.ACTION_VIEW, request.url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
+                try {
+                    view.context.startActivity(
+                        Intent(Intent.ACTION_VIEW, request.url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (_: Exception) {
+                }
                 return true
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                view.evaluateJavascript(pageScript, null)
+                // Dengan DOCUMENT_START_SCRIPT script sudah disuntik sebelum halaman jalan;
+                // menyuntik ulang ~30 KB script di tiap halaman hanya membebani thread utama.
+                if (!docStartInjected) view.evaluateJavascript(pageScript, null)
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
-                view.evaluateJavascript(pageScript, null)
+                onPageDone?.invoke()
+                if (!docStartInjected) {
+                    view.evaluateJavascript(pageScript, null)
+                } else {
+                    // jaring pengaman: suntik hanya kalau ternyata belum terpasang
+                    view.evaluateJavascript("window.__ytNavInit ? 1 : 0") {
+                        if (it != "1") view.evaluateJavascript(pageScript, null)
+                    }
+                }
+            }
+
+            // Proses render WebView bisa dimatikan sistem (kehabisan memori). Tanpa ini seluruh aplikasi ikut crash
+            // dan musik berhenti. Sekarang WebView dibuat ulang.
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                WebHolder.destroy(restart = true)
+                return true
             }
         }
     }
