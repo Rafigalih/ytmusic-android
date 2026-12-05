@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.os.PowerManager
 import androidx.core.app.ServiceCompat
 import org.json.JSONObject
@@ -31,6 +32,16 @@ class KeepAliveService : Service() {
         const val ACTION_PLAY_PAUSE = "PLAY_PAUSE"
         const val ACTION_NEXT = "NEXT"
         const val ACTION_PREV = "PREV"
+        const val ACTION_CONTINUE = "CONTINUE"
+        const val ACTION_DISMISS_ASK = "DISMISS_ASK"
+
+        // Diisi MainActivity: true selama aplikasi terlihat di layar (dianggap sedang dipakai)
+        @Volatile var appVisible = false
+
+        private const val ASK_NOTIF_ID = 3
+        private const val ASK_CHANNEL_ID = "ytmusic_ask_continue"
+        private const val PLAY_JS = "var v=document.querySelector('video'); if(v) v.play();"
+        private const val PAUSE_JS = "var v=document.querySelector('video'); if(v) v.pause();"
 
         private const val TOGGLE_JS =
             "var b=document.querySelector('#play-pause-button'); if(b) b.click();"
@@ -79,6 +90,11 @@ class KeepAliveService : Service() {
     private var dur = 0L
     private var lastSig = ""
 
+    // Pengingat "Lanjutkan pemutaran?"
+    private var playedMs = 0L
+    private var lastTick = 0L
+    private var pausedSince = 0L
+
     private val poll = object : Runnable {
         override fun run() {
             WebHolder.evaluate(STATE_JS) { raw -> parse(raw) }
@@ -112,6 +128,13 @@ class KeepAliveService : Service() {
             ACTION_PLAY_PAUSE -> WebHolder.run(TOGGLE_JS)
             ACTION_NEXT -> WebHolder.run(NEXT_JS)
             ACTION_PREV -> WebHolder.run(PREV_JS)
+            ACTION_CONTINUE -> {
+                WebHolder.run(PLAY_JS)
+                playedMs = 0L
+                pausedSince = 0L
+                cancelAsk()
+            }
+            ACTION_DISMISS_ASK -> cancelAsk()
         }
 
         ServiceCompat.startForeground(
@@ -137,8 +160,68 @@ class KeepAliveService : Service() {
             pos = o.optLong("pos")
             dur = o.optLong("dur")
             publish()
+            checkAsk()
         } catch (_: Exception) {
         }
+    }
+
+    // Kalau musik terus diputar selama N menit (dan aplikasi tidak sedang dibuka): jeda + tanya "Lanjutkan pemutaran?"
+    private fun checkAsk() {
+        val minutes = getSharedPreferences("ytm_settings", MODE_PRIVATE).getInt("ask_minutes", 0)
+        val now = SystemClock.elapsedRealtime()
+        val dt = if (lastTick == 0L) 0L else minOf(now - lastTick, 5000L)
+        lastTick = now
+
+        // Timer mati, atau aplikasi sedang dipakai -> hitungan dimulai dari nol
+        if (minutes <= 0 || appVisible) {
+            playedMs = 0L
+            pausedSince = 0L
+            return
+        }
+        if (playing) {
+            // Mulai main lagi setelah jeda lama = pengguna kembali, hitungan dari nol
+            if (pausedSince != 0L && now - pausedSince > 60_000L) playedMs = 0L
+            pausedSince = 0L
+            playedMs += dt
+            if (playedMs >= minutes * 60_000L) {
+                playedMs = 0L
+                WebHolder.run(PAUSE_JS)
+                showAsk(minutes)
+            }
+        } else if (pausedSince == 0L) {
+            pausedSince = now
+        }
+    }
+
+    private fun showAsk(minutes: Int) {
+        val nm = getSystemService(NotificationManager::class.java)
+        val ch = NotificationChannel(ASK_CHANNEL_ID, "Lanjutkan pemutaran?", NotificationManager.IMPORTANCE_HIGH)
+        ch.setSound(null, null)
+        ch.enableVibration(false)
+        nm.createNotificationChannel(ch)
+
+        val open = PendingIntent.getActivity(
+            this, 30,
+            Intent(this, MainActivity::class.java)
+                .putExtra("ask_continue", true)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = Notification.Builder(this, ASK_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_media_pause)
+            .setContentTitle("Lanjutkan pemutaran?")
+            .setContentText("Dijeda otomatis setelah $minutes menit. Ketuk Lanjutkan untuk memutar lagi.")
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .addAction(action(ACTION_CONTINUE, "Lanjutkan", android.R.drawable.ic_media_play, 31))
+            .addAction(action(ACTION_DISMISS_ASK, "Tutup", android.R.drawable.ic_menu_close_clear_cancel, 32))
+            .build()
+        nm.notify(ASK_NOTIF_ID, n)
+    }
+
+    private fun cancelAsk() {
+        getSystemService(NotificationManager::class.java).cancel(ASK_NOTIF_ID)
     }
 
     private fun publish() {
