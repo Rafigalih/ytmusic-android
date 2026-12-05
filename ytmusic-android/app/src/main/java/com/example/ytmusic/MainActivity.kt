@@ -1,6 +1,7 @@
 package com.example.ytmusic
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,12 +12,16 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
+import android.webkit.CookieManager
 import android.webkit.WebView
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -31,61 +36,110 @@ import org.json.JSONTokener
 
 class MainActivity : AppCompatActivity() {
 
-    private class NavItem(val box: LinearLayout, val icon: ImageView, val label: TextView)
+    private class NavItem(val box: LinearLayout, val icon: ImageView, val label: TextView) {
+        var color: Int = 0xFF909090.toInt()
+        var anim: ValueAnimator? = null
+    }
+
+    private companion object {
+        const val COLOR_ON = Color.WHITE
+        const val COLOR_OFF = 0xFF909090.toInt()
+        const val COLOR_BG = 0xFF0F0F0F.toInt()
+        const val COLOR_RED = 0xFFFF0033.toInt()
+    }
 
     private lateinit var root: LinearLayout
     private lateinit var swipe: SwipeRefreshLayout
     private lateinit var webView: WebView
     private lateinit var divider: View
     private lateinit var bar: LinearLayout
+    private lateinit var progress: View
+    private var splash: View? = null
     private val items = ArrayList<NavItem>()
     private val handler = Handler(Looper.getMainLooper())
     private var active = 0
+    private var navLockUntil = 0L
+    private var keyboardUp = false
+    private var loadFinished = true
+    private var searchTries = 0
 
     private val notifPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { startKeepAlive() }
 
-    // Menyorot tab yang sedang aktif (Beranda / Telusuri / Koleksi)
-    private val navPoll = object : Runnable {
+    private val stopRefresh = Runnable { swipe.isRefreshing = false }
+
+    // Sinkronkan ulang tab aktif setelah jendela kunci habis (kalau keadaan halaman beda dari tebakan)
+    private val resync = Runnable { WebHolder.run("window.__ytResync && window.__ytResync();") }
+
+    // Coba fokuskan kolom cari beberapa kali (situs kadang belum siap), lalu tampilkan keyboard
+    private val searchRetry = object : Runnable {
         override fun run() {
-            WebHolder.evaluate("window.__navState ? window.__navState() : 'home'") { raw ->
-                val s = try { JSONTokener(raw ?: "").nextValue() as? String } catch (_: Exception) { null }
-                val idx = when (s) {
-                    "library" -> 2
-                    "search" -> 1
-                    else -> 0
+            WebHolder.evaluate("window.__ytFocusSearch ? window.__ytFocusSearch() : 0") { r ->
+                if (r == "1") {
+                    showKeyboard()
+                } else if (++searchTries < 8) {
+                    handler.postDelayed(this, 200)
                 }
-                if (idx != active) setActive(idx)
             }
-            handler.postDelayed(this, 700)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val d = resources.displayMetrics.density
+        val fresh = !WebHolder.isAlive   // true = baru dibuka dingin: tampilkan layar pembuka
 
         webView = WebHolder.attach(this)
         (webView.parent as? ViewGroup)?.removeView(webView)
 
         // Tarik-untuk-segarkan (lingkaran berputar di atas, seperti aplikasi resmi)
         swipe = SwipeRefreshLayout(this)
-        swipe.setColorSchemeColors(0xFFFF0033.toInt())
+        swipe.setColorSchemeColors(COLOR_RED)
         swipe.setProgressBackgroundColorSchemeColor(0xFF2A2A2A.toInt())
+        swipe.setDistanceToTriggerSync((88 * d).toInt())   // sedikit lebih jauh supaya tidak salah picu
         swipe.setOnChildScrollUpCallback { _, _ -> !WebHolder.atTop }
-        swipe.setOnRefreshListener {
-            WebHolder.run("window.__ytRefresh && window.__ytRefresh();")
-            handler.postDelayed({ swipe.isRefreshing = false }, 1200)
-        }
+        swipe.setOnRefreshListener { startRefresh() }
         swipe.addView(
             webView,
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
 
+        // Area isi: halaman + (layar pembuka) + garis progres tipis di paling atas
+        val content = FrameLayout(this)
+        content.addView(
+            swipe,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        if (fresh) {
+            val s = FrameLayout(this)
+            s.setBackgroundColor(COLOR_BG)
+            s.isClickable = true
+            val logo = ImageView(this)
+            logo.setImageResource(R.drawable.logo)
+            logo.alpha = 0f
+            logo.animate().alpha(1f).setDuration(300).start()
+            s.addView(logo, FrameLayout.LayoutParams((140 * d).toInt(), (140 * d).toInt(), Gravity.CENTER))
+            content.addView(
+                s,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            )
+            splash = s
+            handler.postDelayed({ hideSplash() }, 6000) // jaring pengaman kalau jaringan lambat
+        }
+        progress = View(this)
+        progress.setBackgroundColor(COLOR_RED)
+        progress.pivotX = 0f
+        progress.scaleX = 0f
+        progress.alpha = 0f
+        content.addView(
+            progress,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (2.5f * d).toInt(), Gravity.TOP)
+        )
+
         root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.setBackgroundColor(0xFF0F0F0F.toInt())
-        root.addView(swipe, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.setBackgroundColor(COLOR_BG)
+        root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         divider = View(this)
         divider.setBackgroundColor(0xFF2A2A2A.toInt())
@@ -94,24 +148,30 @@ class MainActivity : AppCompatActivity() {
         bar = buildBar(d)
         root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (58 * d).toInt()))
         setContentView(root)
-        setActive(0)
+        setActive(0, false)
 
-        // Sembunyikan bilah bawah saat keyboard terbuka
+        // Sembunyikan bilah bawah (dengan animasi halus) saat keyboard terbuka
         root.viewTreeObserver.addOnGlobalLayoutListener {
             val r = Rect()
             root.getWindowVisibleDisplayFrame(r)
             val h = root.rootView.height
             val keyboard = h - r.bottom > h * 0.15
-            bar.visibility = if (keyboard) View.GONE else View.VISIBLE
-            divider.visibility = if (keyboard) View.GONE else View.VISIBLE
+            if (keyboard != keyboardUp) {
+                keyboardUp = keyboard
+                animateBar(!keyboard)
+            }
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                // Kalau halaman Koleksi Lokal sedang terbuka, tutup itu dulu
-                WebHolder.evaluate("window.__ytlClose ? (window.__ytlClose() ? 1 : 0) : 0") { r ->
+                if (!WebHolder.isAlive) {
+                    finish()
+                    return
+                }
+                // Koleksi Lokal / menu kiri yang sedang terbuka ditutup dulu, baru mundur halaman
+                WebHolder.evaluate("window.__ytBack ? (window.__ytBack() ? 1 : 0) : 0") { r ->
                     if (r == "1") return@evaluate
-                    if (webView.canGoBack()) webView.goBack() else finish()
+                    if (webView.canGoBack()) webView.goBack() else moveTaskToBack(true)
                 }
             }
         })
@@ -151,13 +211,32 @@ class MainActivity : AppCompatActivity() {
             recreate()
             return
         }
-        handler.removeCallbacks(navPoll)
-        handler.post(navPoll)
+        // Halaman yang MENGABARI kita (bukan kita yang bertanya tiap 700 md): hemat CPU dan tanpa jeda
+        WebHolder.onNav = { s -> onNavFromPage(s) }
+        WebHolder.onProgress = { p -> onLoadProgress(p) }
+        WebHolder.onPageDone = {
+            if (swipe.isRefreshing) {
+                handler.removeCallbacks(stopRefresh)
+                handler.postDelayed(stopRefresh, 250)
+            }
+        }
+        WebHolder.onTick = { bar.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+        WebHolder.onLost = { restart -> if (restart) recreate() else finishAndRemoveTask() }
+        WebHolder.run("window.__ytActive = true; window.__ytResync && window.__ytResync();")
     }
 
     override fun onStop() {
         KeepAliveService.appVisible = false
-        handler.removeCallbacks(navPoll)
+        handler.removeCallbacks(searchRetry)
+        handler.removeCallbacks(resync)
+        WebHolder.onNav = null
+        WebHolder.onProgress = null
+        WebHolder.onPageDone = null
+        WebHolder.onTick = null
+        WebHolder.onLost = null
+        // Di latar belakang tidak ada tampilan yang perlu dirapikan -> jeda pekerjaan UI di halaman (hemat baterai)
+        WebHolder.run("window.__ytActive = false;")
+        CookieManager.getInstance().flush()   // simpan sesi/cookie
         super.onStop()
     }
 
@@ -165,7 +244,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildBar(d: Float): LinearLayout {
         val b = LinearLayout(this)
         b.orientation = LinearLayout.HORIZONTAL
-        b.setBackgroundColor(0xFF0F0F0F.toInt())
+        b.setBackgroundColor(COLOR_BG)
         items.clear()
         addItem(b, d, R.drawable.ic_nav_home, "Beranda") { onNavTap(0) }
         addItem(b, d, R.drawable.ic_nav_search, "Telusuri") { onNavTap(1) }
@@ -178,6 +257,13 @@ class MainActivity : AppCompatActivity() {
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
         box.gravity = Gravity.CENTER
+        // Efek riak saat disentuh + dibaca oleh pembaca layar
+        val tv = TypedValue()
+        if (theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true) && tv.resourceId != 0) {
+            box.setBackgroundResource(tv.resourceId)
+        }
+        box.isClickable = true
+        box.contentDescription = label
         val icon = ImageView(this)
         icon.setImageResource(iconRes)
         box.addView(icon, LinearLayout.LayoutParams((24 * d).toInt(), (24 * d).toInt()))
@@ -192,26 +278,95 @@ class MainActivity : AppCompatActivity() {
         items.add(NavItem(box, icon, t))
     }
 
-    private fun setActive(idx: Int) {
+    private fun tint(ni: NavItem, c: Int) {
+        ni.color = c
+        ni.icon.setColorFilter(c)
+        ni.label.setTextColor(c)
+    }
+
+    // Warna berpindah halus + ikon yang aktif sedikit membesar
+    private fun paint(ni: NavItem, on: Boolean, animate: Boolean) {
+        val to = if (on) COLOR_ON else COLOR_OFF
+        val scale = if (on) 1.1f else 1f
+        ni.anim?.cancel()
+        if (!animate) {
+            tint(ni, to)
+            ni.icon.scaleX = scale
+            ni.icon.scaleY = scale
+            return
+        }
+        if (ni.color != to) {
+            val a = ValueAnimator.ofArgb(ni.color, to)
+            a.duration = 200
+            a.addUpdateListener { v -> tint(ni, v.animatedValue as Int) }
+            a.start()
+            ni.anim = a
+        }
+        ni.icon.animate().scaleX(scale).scaleY(scale).setDuration(200).start()
+    }
+
+    private fun setActive(idx: Int, animate: Boolean = true) {
         active = idx
         for (i in 0 until items.size) {
             val on = if (i == 3) timerMinutes() > 0 else i == idx
-            val c = if (on) Color.WHITE else 0xFF909090.toInt()
-            items[i].icon.setColorFilter(c)
-            items[i].label.setTextColor(c)
+            paint(items[i], on, animate)
         }
     }
 
+    private fun animateBar(show: Boolean) {
+        val d = resources.displayMetrics.density
+        bar.animate().cancel()
+        if (show) {
+            bar.visibility = View.VISIBLE
+            divider.visibility = View.VISIBLE
+            bar.alpha = 0f
+            bar.translationY = 12 * d
+            bar.animate().alpha(1f).translationY(0f).setDuration(180).start()
+        } else {
+            bar.animate().alpha(0f).translationY(12 * d).setDuration(120).withEndAction {
+                if (keyboardUp) {
+                    bar.visibility = View.GONE
+                    divider.visibility = View.GONE
+                }
+            }.start()
+        }
+    }
+
+    // Tab berubah dari sisi halaman (mis. pindah ke hasil pencarian, atau Koleksi ditutup dengan tombol Kembali)
+    private fun onNavFromPage(s: String) {
+        // Sesaat setelah ketukan pengguna, abaikan laporan halaman supaya sorotan tidak berkedip balik
+        if (SystemClock.uptimeMillis() < navLockUntil) return
+        val idx = when (s) {
+            "library" -> 2
+            "search" -> 1
+            else -> 0
+        }
+        if (idx != active) setActive(idx)
+    }
+
     private fun onNavTap(idx: Int) {
+        val again = idx == active
+        navLockUntil = SystemClock.uptimeMillis() + 900
+        handler.removeCallbacks(searchRetry)
+        bar.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         setActive(idx)
         when (idx) {
-            0 -> tapTopBar("home")
+            0 -> if (again) {
+                // Sudah di Beranda: gulir halus ke atas (seperti aplikasi resmi); kalau sudah di atas, ketuk logo
+                WebHolder.evaluate("window.__ytScrollTop ? window.__ytScrollTop() : 0") { r ->
+                    if (r != "1") tapTopBar("home")
+                }
+            } else {
+                tapTopBar("home")
+            }
             1 -> {
-                tapTopBar("search")
-                handler.postDelayed({ showKeyboard() }, 350)
+                if (!again) tapTopBar("search")
+                focusSearch()
             }
             2 -> WebHolder.run("window.__ytlOpen && window.__ytlOpen();")
         }
+        handler.removeCallbacks(resync)
+        handler.postDelayed(resync, 1100)
     }
 
     // Ketukan nyata pada tombol di bilah atas halaman (logo / ikon cari), supaya situs bereaksi seperti disentuh jari
@@ -247,10 +402,55 @@ class MainActivity : AppCompatActivity() {
         }, 60)
     }
 
+    private fun focusSearch() {
+        searchTries = 0
+        handler.removeCallbacks(searchRetry)
+        handler.postDelayed(searchRetry, 250)
+    }
+
     private fun showKeyboard() {
         webView.requestFocus()
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         imm.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    // ---------- Umpan balik muat halaman ----------
+    private fun onLoadProgress(p: Int) {
+        if (p < 100) {
+            if (loadFinished) {            // muatan baru: mulai dari kiri lagi
+                progress.animate().cancel()
+                progress.scaleX = 0f
+                loadFinished = false
+            }
+            progress.alpha = 1f
+            progress.animate().scaleX(p / 100f).setDuration(150).start()
+        } else {
+            loadFinished = true
+            progress.animate().scaleX(1f).setDuration(120).withEndAction {
+                progress.animate().alpha(0f).setDuration(240).withEndAction { progress.scaleX = 0f }.start()
+            }.start()
+            hideSplash()
+        }
+    }
+
+    private fun hideSplash() {
+        val s = splash ?: return
+        splash = null
+        s.animate().alpha(0f).setDuration(280).withEndAction {
+            (s.parent as? ViewGroup)?.removeView(s)
+        }.start()
+    }
+
+    private fun startRefresh() {
+        handler.removeCallbacks(stopRefresh)
+        handler.postDelayed(stopRefresh, 8000)   // batas aman kalau halaman tidak kunjung selesai
+        WebHolder.evaluate("window.__ytRefresh ? window.__ytRefresh() : 'none'") { r ->
+            // Tanpa muat ulang (musik sedang main): putaran cukup singkat, tidak menggantung 1,2 detik
+            if (r == null || !r.contains("reload")) {
+                handler.removeCallbacks(stopRefresh)
+                handler.postDelayed(stopRefresh, 700)
+            }
+        }
     }
 
     // ---------- Pengingat "Lanjutkan pemutaran?" ----------
@@ -273,6 +473,7 @@ class MainActivity : AppCompatActivity() {
                 getSharedPreferences("ytm_settings", MODE_PRIVATE).edit()
                     .putInt("ask_minutes", values[which]).apply()
                 items[3].label.text = timerLabel()
+                items[3].box.contentDescription = timerLabel()
                 setActive(active)
                 dialog.dismiss()
                 val msg = if (values[which] == 0) {
@@ -308,6 +509,12 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         // Sengaja TIDAK menghentikan service dan TIDAK menghancurkan WebView:
         // musik tetap jalan walau aplikasi ditutup. Hentikan lewat tombol Stop di notifikasi.
+        handler.removeCallbacksAndMessages(null)
+        WebHolder.onNav = null
+        WebHolder.onProgress = null
+        WebHolder.onPageDone = null
+        WebHolder.onTick = null
+        WebHolder.onLost = null
         swipe.removeView(webView)
         WebHolder.detach(applicationContext)
         super.onDestroy()
