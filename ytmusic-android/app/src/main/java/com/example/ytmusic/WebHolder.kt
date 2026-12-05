@@ -7,6 +7,7 @@ import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -29,6 +30,16 @@ object WebHolder {
     private var wrapper: MutableContextWrapper? = null
 
     val isAlive: Boolean get() = webView != null
+
+    // true = halaman ada di paling atas (tarik-untuk-segarkan boleh aktif); diisi script halaman
+    @Volatile var atTop: Boolean = true
+
+    class ScrollBridge {
+        @JavascriptInterface
+        fun setAtTop(v: Boolean) {
+            WebHolder.atTop = v
+        }
+    }
 
     private val blockedHosts = listOf(
         "doubleclick.net", "googlesyndication.com", "googleadservices.com",
@@ -421,6 +432,8 @@ object WebHolder {
             fab.style.display = 'none';
           }
           function closePage() { page.style.display = 'none'; refresh(); }
+          window.__ytlOpen = openPage;
+          window.__ytlIsOpen = function () { return page.style.display === 'block'; };
           window.__ytlClose = function () {
             if (page.style.display === 'block') { closePage(); return true; }
             return false;
@@ -515,8 +528,95 @@ object WebHolder {
         })();
     """.trimIndent()
 
+    // Dukungan bilah navigasi bawah (native) dan tarik-untuk-segarkan
+    private val navScript = """
+        (function () {
+          if (window.__ytNavInit) return;
+          window.__ytNavInit = true;
+
+          // --- posisi gulir -> tarik-untuk-segarkan native hanya aktif saat halaman di paling atas ---
+          function report(v) { try { AndroidBridge.setAtTop(!!v); } catch (e) {} }
+          var innerTop = true;
+          var lastUrl = location.href;
+          window.addEventListener('scroll', function (e) {
+            var t = e.target;
+            var el = (t === document || t === window) ? (document.scrollingElement || document.documentElement) : t;
+            if (!el || !el.scrollHeight || (el.scrollHeight - el.clientHeight) < 50) return;
+            innerTop = (el.scrollTop || 0) <= 2;
+          }, true);
+          function computeTop() {
+            if (location.href !== lastUrl) { lastUrl = location.href; innerTop = true; }
+            if (location.pathname === '/watch') return false;
+            if (window.__ytlIsOpen && window.__ytlIsOpen()) return false;
+            var a = document.activeElement;
+            if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) return false;
+            var se = document.scrollingElement || document.documentElement;
+            if ((se.scrollTop || 0) > 2) return false;
+            return innerTop;
+          }
+          setInterval(function () { report(computeTop()); }, 400);
+
+          // --- posisi tombol di bilah atas (untuk "ketukan nyata" dari bilah bawah) ---
+          window.__rectOf = function (kind) {
+            var el = null;
+            if (kind === 'search') {
+              var c = document.querySelectorAll('ytmusic-nav-bar [aria-label], ytmusic-search-box [aria-label], ytmusic-nav-bar button, ytmusic-nav-bar tp-yt-paper-icon-button, ytmusic-nav-bar yt-icon-button');
+              for (var i = 0; i < c.length; i++) {
+                var lbl = (c[i].getAttribute('aria-label') || '').trim();
+                if (/^(Telusuri|Cari|Search)/i.test(lbl)) { el = c[i]; break; }
+              }
+              if (!el) el = document.querySelector('ytmusic-search-box');
+            } else if (kind === 'home') {
+              el = document.querySelector('ytmusic-nav-bar a[href="/"]') ||
+                   document.querySelector('ytmusic-nav-bar a[href="https://music.youtube.com/"]');
+              if (!el) {
+                var lg = document.querySelector('ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .ytmusic-logo, ytmusic-nav-bar #logo');
+                el = lg ? (lg.closest('a') || lg) : null;
+              }
+            }
+            if (!el) return '';
+            var r = el.getBoundingClientRect();
+            if (r.width < 4 || r.height < 4) return '';
+            return Math.round(r.left) + ',' + Math.round(r.top) + ',' + Math.round(r.width) + ',' + Math.round(r.height);
+          };
+
+          // Cadangan kalau tombolnya tidak ditemukan
+          window.__ytFallback = function (kind) {
+            if (kind === 'home') {
+              var v = document.querySelector('video');
+              try { history.pushState({}, '', '/'); window.dispatchEvent(new PopStateEvent('popstate', { state: {} })); } catch (e) {}
+              if (!(v && !v.paused)) {
+                setTimeout(function () { if (location.pathname !== '/') location.href = '/'; }, 400);
+              }
+            } else if (kind === 'search') {
+              var s = document.querySelector('ytmusic-search-box');
+              if (s) s.click();
+            }
+          };
+
+          // Tab mana yang aktif di bilah bawah
+          window.__navState = function () {
+            if (window.__ytlIsOpen && window.__ytlIsOpen()) return 'library';
+            var a = document.activeElement;
+            if (a && a.tagName === 'INPUT') return 'search';
+            return 'home';
+          };
+
+          // Segarkan: kalau musik sedang main jangan muat ulang (supaya tidak terputus)
+          window.__ytRefresh = function () {
+            var v = document.querySelector('video');
+            var playing = v && !v.paused;
+            try {
+              history.replaceState({}, '', location.pathname + location.search);
+              window.dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+            } catch (e) {}
+            if (!playing) location.reload();
+          };
+        })();
+    """.trimIndent()
+
     private val pageScript =
-        "window.__AUDIO_ONLY = $AUDIO_ONLY;\n" + adScript + "\n" + bgScript + "\n" + localScript
+        "window.__AUDIO_ONLY = $AUDIO_ONLY;\n" + adScript + "\n" + bgScript + "\n" + localScript + "\n" + navScript
 
     /** Ambil WebView (buat kalau belum ada) dan pasangkan ke Activity. */
     fun attach(activity: Context): WebView {
@@ -576,6 +676,7 @@ object WebHolder {
             WebViewCompat.addDocumentStartJavaScript(wv, pageScript, setOf(START_URL))
         }
 
+        wv.addJavascriptInterface(ScrollBridge(), "AndroidBridge")
         wv.webChromeClient = WebChromeClient()
         wv.webViewClient = object : WebViewClient() {
 
