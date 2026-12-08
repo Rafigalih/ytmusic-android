@@ -351,14 +351,7 @@ class MainActivity : AppCompatActivity() {
         bar.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         setActive(idx)
         when (idx) {
-            0 -> if (again) {
-                // Sudah di Beranda: gulir halus ke atas (seperti aplikasi resmi); kalau sudah di atas, ketuk logo
-                WebHolder.evaluate("window.__ytScrollTop ? window.__ytScrollTop() : 0") { r ->
-                    if (r != "1") tapTopBar("home")
-                }
-            } else {
-                tapTopBar("home")
-            }
+            0 -> goHome()
             1 -> {
                 if (!again) tapTopBar("search")
                 focusSearch()
@@ -367,6 +360,43 @@ class MainActivity : AppCompatActivity() {
         }
         handler.removeCallbacks(resync)
         handler.postDelayed(resync, 1100)
+    }
+
+    private fun isHomeUrl(u: String?): Boolean {
+        if (u == null) return false
+        val uri = android.net.Uri.parse(u)
+        if (uri.host != "music.youtube.com") return false
+        val p = uri.path ?: ""
+        return p == "" || p == "/"
+    }
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(webView.windowToken, 0)
+    }
+
+    // Beranda: kembali ke halaman Beranda yang SUDAH ada di riwayat (sebelum pencarian / lagu dibuka),
+    // lewat mundur riwayat di dokumen yang sama, jadi musik tidak terputus dan isi Beranda kembali seperti semula.
+    private fun goHome() {
+        WebHolder.run("window.__ytlClose && window.__ytlClose(); var a = document.activeElement; if (a && a.blur) a.blur();")
+        hideKeyboard()
+        if (!WebHolder.isAlive) return
+        val list = webView.copyBackForwardList()
+        val cur = list.currentIndex
+        if (isHomeUrl(list.currentItem?.url)) {
+            // Sudah di Beranda: gulir halus ke atas
+            WebHolder.run("window.__ytScrollTop && window.__ytScrollTop();")
+            return
+        }
+        val base = maxOf(WebHolder.docBaseIndex, 0)
+        for (i in cur - 1 downTo base) {
+            if (isHomeUrl(list.getItemAtIndex(i)?.url)) {
+                webView.goBackOrForward(i - cur)
+                return
+            }
+        }
+        // Tidak ada Beranda di riwayat: ketuk logo / navigasi situs
+        tapTopBar("home")
     }
 
     // Ketukan nyata pada tombol di bilah atas halaman (logo / ikon cari), supaya situs bereaksi seperti disentuh jari
