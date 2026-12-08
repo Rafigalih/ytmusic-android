@@ -41,6 +41,11 @@ object WebHolder {
     // true = halaman ada di paling atas (tarik-untuk-segarkan boleh aktif); diisi script halaman
     @Volatile var atTop: Boolean = true
 
+    // Indeks riwayat tempat dokumen terakhir dimuat penuh. Mundur melewati batas ini berarti
+    // memuat ulang situs (musik putus), jadi navigasi Beranda tidak boleh melewatinya.
+    @Volatile var docBaseIndex: Int = 0
+    private var pendingFullLoad = true
+
     // Callback ke Activity. Diisi di onStart dan DILEPAS di onStop supaya Activity tidak bocor.
     @Volatile var onNav: ((String) -> Unit)? = null          // tab aktif berubah: home / search / library
     @Volatile var onProgress: ((Int) -> Unit)? = null        // 0..100 progres muat halaman
@@ -120,7 +125,12 @@ object WebHolder {
                   try {
                     var vd = j && j.videoDetails;
                     var sd = j && j.streamingData;
-                    if (vd && vd.videoId) window.__ytVideoId = vd.videoId;
+                    if (vd && vd.videoId) {
+                      window.__ytVideoId = vd.videoId;
+                      // lagu berganti: penanda "difilter" milik lagu sebelumnya tidak boleh terbawa
+                      // (dulu bisa memicu muat ulang lagu LAIN dan membuat musik mulai dari awal)
+                      if (window.__ytFiltered !== vd.videoId) window.__ytFiltered = null;
+                    }
                     var skipIds = [];
                     try { skipIds = JSON.parse(localStorage.getItem('yt_nofilter') || '[]'); } catch (e2) {}
                     var isClip = vd && typeof vd.musicVideoType === 'string' &&
@@ -199,6 +209,29 @@ object WebHolder {
               }
             }, 2500);
           }, true);
+          // Ketuk mini player untuk membuka layar pemutar: situs kadang memuat ulang lagu dari 0:00.
+          // Posisi dicatat sebelum ketukan; kalau lagu YANG SAMA melompat ke awal, posisinya dikembalikan.
+          var resume = null;
+          document.addEventListener('click', function (ev) {
+            var t = ev.target;
+            if (!t || !t.closest || !t.closest('ytmusic-player-bar')) return;
+            if (t.closest('button, yt-icon-button, tp-yt-paper-icon-button, tp-yt-paper-slider, ytmusic-play-pause-button, .next-button, .previous-button')) return;
+            var v = document.querySelector('video');
+            if (!v || !isFinite(v.currentTime) || v.currentTime < 10 || !window.__ytVideoId) return;
+            resume = { id: window.__ytVideoId, t: v.currentTime, playing: !v.paused, until: Date.now() + 10000 };
+          }, true);
+          document.addEventListener('timeupdate', function (e) {
+            if (!resume || !e.target || e.target.tagName !== 'VIDEO') return;
+            if (Date.now() > resume.until || window.__ytVideoId !== resume.id) { resume = null; return; }
+            var v = e.target;
+            if (v.currentTime < 8 && v.currentTime + 5 < resume.t) {
+              var r = resume;
+              resume = null;
+              try { v.currentTime = r.t; } catch (e2) {}
+              if (r.playing && v.paused) { try { v.play(); } catch (e3) {} }
+            }
+          }, true);
+
           // Mode audio: tampilkan sampul lagu di area video yang kosong
           // (hanya perlu saat aplikasi terlihat; di latar belakang dilewati supaya hemat baterai)
           setInterval(function () {
@@ -709,7 +742,7 @@ object WebHolder {
           window.addEventListener('touchstart', function () { report(computeTop()); }, { capture: true, passive: true });
 
           // --- tab aktif di bilah bawah: DIKIRIM ke native saat berubah (tidak lagi ditanya tiap 700 md) ---
-          function navState() {
+          function rawState() {
             if (window.__ytlIsOpen && window.__ytlIsOpen()) return 'library';
             var a = deepActive();
             if (a && a.tagName === 'INPUT') return 'search';
@@ -717,6 +750,14 @@ object WebHolder {
             if (p.indexOf('/search') === 0) return 'search';
             if (p.indexOf('/library') === 0) return 'library';
             return 'home';
+          }
+          // Layar pemutar (/watch) terbuka dari pencarian -> tab Telusuri tetap menyala, bukan Beranda
+          var lastTab = 'home';
+          function navState() {
+            var s = rawState();
+            if (location.pathname === '/watch') return s === 'home' ? lastTab : s;
+            if (s !== 'library') lastTab = s;
+            return s;
           }
           var lastNav = '';
           function pushNav() {
@@ -795,14 +836,33 @@ object WebHolder {
             return Math.round(r.left) + ',' + Math.round(r.top) + ',' + Math.round(r.width) + ',' + Math.round(r.height);
           };
 
+          // Ke Beranda lewat navigasi situs sendiri. Dulu hanya URL-nya yang dipalsukan ke "/" sehingga
+          // judul berubah tapi isinya tetap hasil pencarian. Kalau gagal dan tidak ada musik: muat ulang.
+          window.__ytGoHome = function () {
+            try {
+              var app = document.querySelector('ytmusic-app');
+              if (app) {
+                app.dispatchEvent(new CustomEvent('yt-navigate', {
+                  bubbles: true, composed: true,
+                  detail: { endpoint: {
+                    commandMetadata: { webCommandMetadata: { url: '/', webPageType: 'WEB_PAGE_TYPE_BROWSE' } },
+                    browseEndpoint: { browseId: 'FEmusic_home' }
+                  } }
+                }));
+              }
+            } catch (e) {}
+            setTimeout(function () {
+              if (location.pathname !== '/') {
+                var v = document.querySelector('video');
+                if (!(v && !v.paused)) location.href = '/';
+              }
+            }, 1500);
+          };
+
           // Cadangan kalau tombolnya tidak ditemukan
           window.__ytFallback = function (kind) {
             if (kind === 'home') {
-              var v = document.querySelector('video');
-              try { history.pushState({}, '', '/'); window.dispatchEvent(new PopStateEvent('popstate', { state: {} })); } catch (e) {}
-              if (!(v && !v.paused)) {
-                setTimeout(function () { if (location.pathname !== '/') location.href = '/'; }, 400);
-              }
+              window.__ytGoHome();
             } else if (kind === 'search') {
               var s = document.querySelector('ytmusic-search-box');
               if (s) s.click();
@@ -985,7 +1045,15 @@ object WebHolder {
                 return true
             }
 
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                if (pendingFullLoad) {
+                    pendingFullLoad = false
+                    view.post { docBaseIndex = view.copyBackForwardList().currentIndex }
+                }
+            }
+
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                pendingFullLoad = true
                 // Dengan DOCUMENT_START_SCRIPT script sudah disuntik sebelum halaman jalan;
                 // menyuntik ulang ~30 KB script di tiap halaman hanya membebani thread utama.
                 if (!docStartInjected) view.evaluateJavascript(pageScript, null)
