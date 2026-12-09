@@ -209,28 +209,75 @@ object WebHolder {
               }
             }, 2500);
           }, true);
-          // Ketuk mini player untuk membuka layar pemutar: situs kadang memuat ulang lagu dari 0:00.
-          // Posisi dicatat sebelum ketukan; kalau lagu YANG SAMA melompat ke awal, posisinya dikembalikan.
+          // Ketuk mini player untuk membuka layar pemutar: situs memuat ulang lagu dari 0:00 (lalu kadang
+          // berhenti di 0:01). Posisi dicatat sebelum ketukan; kalau lagu YANG SAMA melompat ke awal dalam
+          // 10 detik, posisinya dikembalikan dan pemutaran dilanjutkan bila tadinya sedang main.
           var resume = null;
-          document.addEventListener('click', function (ev) {
-            var t = ev.target;
-            if (!t || !t.closest || !t.closest('ytmusic-player-bar')) return;
-            if (t.closest('button, yt-icon-button, tp-yt-paper-icon-button, tp-yt-paper-slider, ytmusic-play-pause-button, .next-button, .previous-button')) return;
-            var v = document.querySelector('video');
-            if (!v || !isFinite(v.currentTime) || v.currentTime < 10 || !window.__ytVideoId) return;
-            resume = { id: window.__ytVideoId, t: v.currentTime, playing: !v.paused, until: Date.now() + 10000 };
-          }, true);
-          document.addEventListener('timeupdate', function (e) {
-            if (!resume || !e.target || e.target.tagName !== 'VIDEO') return;
-            if (Date.now() > resume.until || window.__ytVideoId !== resume.id) { resume = null; return; }
-            var v = e.target;
-            if (v.currentTime < 8 && v.currentTime + 5 < resume.t) {
-              var r = resume;
-              resume = null;
-              try { v.currentTime = r.t; } catch (e2) {}
-              if (r.playing && v.paused) { try { v.play(); } catch (e3) {} }
+          var watchTimer = null;
+          function barTitle() {
+            var te = document.querySelector('ytmusic-player-bar .title');
+            return te ? (te.textContent || '').trim() : '';
+          }
+          function fmt(t) {
+            t = Math.floor(t);
+            var m = Math.floor(t / 60), s = t % 60;
+            return m + ':' + (s < 10 ? '0' : '') + s;
+          }
+          function tapOnMiniPlayer(ev) {
+            var path = ev.composedPath ? ev.composedPath() : [ev.target];
+            var inBar = false, onButton = false;
+            for (var i = 0; i < path.length; i++) {
+              var n = path[i];
+              if (!n || !n.tagName) continue;
+              var tg = n.tagName;
+              if (tg === 'YTMUSIC-PLAYER-BAR') inBar = true;
+              if (tg === 'BUTTON' || tg === 'YT-ICON-BUTTON' || tg === 'TP-YT-PAPER-ICON-BUTTON' ||
+                  tg === 'TP-YT-PAPER-SLIDER' || tg === 'YTMUSIC-PLAY-PAUSE-BUTTON') onButton = true;
+              if (n.classList && (n.classList.contains('next-button') || n.classList.contains('previous-button') ||
+                  n.classList.contains('play-pause-button'))) onButton = true;
             }
-          }, true);
+            return inBar && !onButton;
+          }
+          function armResume(ev) {
+            if (!tapOnMiniPlayer(ev)) return;
+            var v = document.querySelector('video');
+            if (!v || !isFinite(v.currentTime) || v.currentTime < 10) return;
+            if (resume && Date.now() - resume.armedAt < 1500) return;   // sentuh + klik = satu ketukan
+            resume = {
+              t: v.currentTime, playing: !v.paused, id: window.__ytVideoId || '', title: barTitle(),
+              armedAt: Date.now(), until: Date.now() + 10000, tries: 0, restored: 0
+            };
+            if (!watchTimer) watchTimer = setInterval(watchResume, 200);
+          }
+          function stopResume() {
+            resume = null;
+            if (watchTimer) { clearInterval(watchTimer); watchTimer = null; }
+          }
+          function watchResume() {
+            if (!resume) { stopResume(); return; }
+            var now = Date.now();
+            if (now > resume.until) { stopResume(); return; }
+            var v = document.querySelector('video');
+            if (!v) return;
+            // lagu lain (diganti pengguna / otomatis) -> batal
+            if (resume.id && window.__ytVideoId && window.__ytVideoId !== resume.id) { stopResume(); return; }
+            var ttl = barTitle();
+            if (resume.title && ttl && ttl !== resume.title) { stopResume(); return; }
+            var ct = v.currentTime || 0;
+            if (ct < 8 && ct + 5 < resume.t && resume.tries < 4) {
+              resume.tries++;
+              resume.restored = now;
+              resume.until = Math.max(resume.until, now + 4000);
+              try { v.currentTime = resume.t; } catch (e) {}
+              try { if (window.__ytToast) window.__ytToast('Melanjutkan dari ' + fmt(resume.t)); } catch (e) {}
+            }
+            // setelah dipulihkan, pastikan tidak tertahan dalam keadaan jeda
+            if (resume.restored && resume.playing && v.paused && now - resume.restored > 250) {
+              try { v.play(); } catch (e) {}
+            }
+          }
+          document.addEventListener('touchstart', armResume, { capture: true, passive: true });
+          document.addEventListener('click', armResume, true);
 
           // Mode audio: tampilkan sampul lagu di area video yang kosong
           // (hanya perlu saat aplikasi terlihat; di latar belakang dilewati supaya hemat baterai)
@@ -389,6 +436,8 @@ object WebHolder {
             clearTimeout(toastTimer);
             toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 1800);
           }
+
+          window.__ytToast = toast;
 
           // --- info lagu yang sedang diputar ---
           function currentTrack() {
