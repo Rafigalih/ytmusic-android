@@ -165,7 +165,8 @@ object WebHolder {
             'ytmusic-mealbar-promo-renderer, ytmusic-statement-banner-renderer,' +
             ' ytmusic-popup-container ytmusic-mealbar-promo-renderer,' +
             ' .ytp-ad-overlay-container, .ytp-ad-module, .video-ads,' +
-            ' ytmusic-nav-bar .sign-in-link, ytmusic-nav-bar a[href*="ServiceLogin"] {display:none !important}';
+            ' ytmusic-nav-bar .sign-in-link, ytmusic-nav-bar a[href*="ServiceLogin"],' +
+            ' ytmusic-nav-bar ytmusic-settings-button {display:none !important}';
           (document.head || document.documentElement).appendChild(s);
 
           var mutedByUs = false;
@@ -690,6 +691,64 @@ object WebHolder {
             }
           }
 
+          // Titik tiga di bilah atas tidak terpakai -> disembunyikan. Selain selector yang diketahui, dicari juga
+          // tombol paling kanan yang bukan pencarian/suara/hapus (nama elemen situs tidak bisa dipastikan).
+          function hideNavMenu() {
+            var bar = document.querySelector('ytmusic-nav-bar');
+            if (!bar) return;
+            var known = bar.querySelectorAll('ytmusic-settings-button');
+            for (var i = 0; i < known.length; i++) known[i].style.display = 'none';
+            if ((location.pathname || '').indexOf('/search') === 0) return;
+            var a = document.activeElement;
+            if (a && a.tagName === 'INPUT') return;
+            var W = window.innerWidth;
+            var cands = bar.querySelectorAll('button, yt-icon-button, tp-yt-paper-icon-button');
+            var best = null, bx = -1;
+            var skip = /Telusuri|Cari|Search|Suara|Voice|Mikrofon|Microphone|Ucap|Speak|Hapus|Clear|Tutup|Close|Kembali|Back|Navigasi|Guide/i;
+            for (var j = 0; j < cands.length; j++) {
+              var c = cands[j];
+              if (c.closest && (c.closest('ytmusic-search-box') || c.closest('[id*="search" i], [class*="search" i]'))) continue;
+              if (skip.test((c.getAttribute('aria-label') || '') + ' ' + (c.id || ''))) continue;
+              var r = c.getBoundingClientRect();
+              if (r.width < 4 || r.height < 4) continue;
+              var cx = r.left + r.width / 2;
+              if (cx > W * 0.8 && cx > bx) { best = c; bx = cx; }
+            }
+            if (!best) return;
+            var t = best, guard = 0;
+            while (t.parentElement && t.parentElement !== bar && guard++ < 4 &&
+                   t.parentElement.getBoundingClientRect().width < 80) t = t.parentElement;
+            t.style.display = 'none';
+          }
+
+          // Kolom cari ala aplikasi YouTube Music: pil gelap tanpa garis tepi (bukan kotak berbingkai ala web).
+          // Elemen yang punya garis tepi dicari lewat gaya yang sebenarnya terpakai, jadi tidak bergantung nama kelas.
+          function styleSearchBox() {
+            var inp = document.querySelector('ytmusic-search-box input') || document.querySelector('ytmusic-nav-bar input');
+            if (!inp) return;
+            var el = inp, box = null, n = 0;
+            while (el && n++ < 8) {
+              if (el.nodeType === 1) {
+                if (el.tagName === 'YTMUSIC-NAV-BAR') break;
+                var cs = window.getComputedStyle(el);
+                var bw = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0) +
+                         (parseFloat(cs.borderLeftWidth) || 0);
+                if (bw > 0) {
+                  el.style.setProperty('border', '0', 'important');
+                  el.style.setProperty('box-shadow', 'none', 'important');
+                  box = el;
+                }
+                if (el.tagName === 'YTMUSIC-SEARCH-BOX') break;
+              }
+              el = el.parentElement || (el.getRootNode && el.getRootNode().host) || null;
+            }
+            if (box) {
+              box.style.setProperty('background-color', '#212121', 'important');
+              box.style.setProperty('border-radius', '24px', 'important');
+            }
+            inp.style.setProperty('background', 'transparent', 'important');
+          }
+
           function cleanDrawer() {
             var es = document.querySelectorAll('ytmusic-guide-entry-renderer');
             for (var i = 0; i < es.length; i++) {
@@ -710,6 +769,8 @@ object WebHolder {
                        'ytmusic-menu-popup-renderer tp-yt-paper-item',
                        /^(Buka Aplikasi|Open app|Dapatkan Music Premium|Get Music Premium)/i);
             dismissAppPrompt();
+            hideNavMenu();
+            styleSearchBox();
           }
 
           function inKoleksi(ev) {
