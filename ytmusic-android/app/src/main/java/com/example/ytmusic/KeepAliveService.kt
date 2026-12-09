@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
@@ -17,6 +19,9 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.os.PowerManager
+import android.util.LruCache
+import java.net.HttpURLConnection
+import java.net.URL
 import androidx.core.app.ServiceCompat
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -65,10 +70,24 @@ class KeepAliveService : Service() {
                 var bt = be ? be.textContent.trim() : '';
                 a = bt.split('\u2022')[0].trim();
               }
+              // sampul lagu: artwork MediaSession (terbesar) -> gambar di mini player -> sampul dari respons player
+              var c = '';
+              try {
+                var art = m && m.artwork;
+                if (art && art.length) c = art[art.length - 1].src || '';
+              } catch (e) {}
+              if (!c) {
+                var im = document.querySelector('ytmusic-player-bar img.image');
+                if (im && im.src) c = im.src;
+              }
+              if (!c && window.__ytCover) c = window.__ytCover;
+              if (c.indexOf('//') === 0) c = 'https:' + c;
+              c = c.replace(/=w\d+-h\d+[^&?]*/, '=w544-h544-l90-rj');
               var v = document.querySelector('video');
               return JSON.stringify({
                 t: t,
                 a: a,
+                c: c,
                 p: v ? !v.paused : false,
                 pos: v ? Math.floor(v.currentTime * 1000) : 0,
                 dur: (v && isFinite(v.duration)) ? Math.floor(v.duration * 1000) : 0
@@ -89,6 +108,11 @@ class KeepAliveService : Service() {
     private var pos = 0L
     private var dur = 0L
     private var lastSig = ""
+
+    // Sampul lagu untuk layar kunci / panel kontrol / notifikasi
+    private var coverUrl = ""
+    private var cover: Bitmap? = null
+    private val coverCache = LruCache<String, Bitmap>(4)
 
     // Pengingat "Lanjutkan pemutaran?"
     private var playedMs = 0L
@@ -170,6 +194,7 @@ class KeepAliveService : Service() {
             playing = o.optBoolean("p")
             pos = o.optLong("pos")
             dur = o.optLong("dur")
+            updateCover(o.optString("c"))
             publish()
             checkAsk()
         } catch (_: Exception) {
@@ -266,14 +291,69 @@ class KeepAliveService : Service() {
         val sig = "$title|$artist|$playing|$dur"
         if (sig != lastSig) {
             lastSig = sig
-            session?.setMetadata(
-                MediaMetadata.Builder()
-                    .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                    .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
-                    .putLong(MediaMetadata.METADATA_KEY_DURATION, dur)
-                    .build()
-            )
+            pushMetadata()
             getSystemService(NotificationManager::class.java).notify(1, buildNotification())
+        }
+    }
+
+    private fun pushMetadata() {
+        val b = MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, dur)
+        val c = cover
+        if (c != null) {
+            b.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, c)
+            b.putBitmap(MediaMetadata.METADATA_KEY_ART, c)
+        }
+        session?.setMetadata(b.build())
+    }
+
+    // Sampul berubah (selesai diunduh): perbarui layar kunci, panel kontrol, dan notifikasi
+    private fun refreshArt() {
+        pushMetadata()
+        getSystemService(NotificationManager::class.java).notify(1, buildNotification())
+    }
+
+    private fun updateCover(url: String) {
+        if (url == coverUrl) return
+        coverUrl = url
+        cover = if (url.isBlank()) null else coverCache.get(url)
+        if (cover != null || !url.startsWith("http")) {
+            refreshArt()   // dari cache / sampul kosong: perbarui sekarang (judul bisa saja belum berubah)
+            return
+        }
+        Thread {
+            val bmp = downloadCover(url)
+            if (bmp != null) {
+                handler.post {
+                    coverCache.put(url, bmp)
+                    if (url == coverUrl) {          // abaikan kalau lagunya sudah berganti lagi
+                        cover = bmp
+                        refreshArt()
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun downloadCover(url: String): Bitmap? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = URL(url).openConnection() as HttpURLConnection
+            conn.connectTimeout = 8000
+            conn.readTimeout = 8000
+            conn.instanceFollowRedirects = true
+            val src = conn.inputStream.use { BitmapFactory.decodeStream(it) } ?: return null
+            // potong jadi persegi di tengah (thumbnail video 16:9 -> persegi), maksimum 640 px
+            val side = minOf(src.width, src.height)
+            var out = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+            if (side > 640) out = Bitmap.createScaledBitmap(out, 640, 640, true)
+            out
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
         }
     }
 
@@ -300,6 +380,7 @@ class KeepAliveService : Service() {
             .setContentTitle(title)
             .setContentText(artist.ifBlank { "Berjalan di latar belakang" })
             .setContentIntent(open)
+            .setLargeIcon(cover)
             .setOngoing(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .addAction(action(ACTION_PREV, "Prev", android.R.drawable.ic_media_previous, 1))
