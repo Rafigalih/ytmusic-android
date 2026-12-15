@@ -5,11 +5,15 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -23,6 +27,7 @@ import android.util.LruCache
 import java.net.HttpURLConnection
 import java.net.URL
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import org.json.JSONTokener
 
@@ -134,8 +139,25 @@ class KeepAliveService : Service() {
         handler.postDelayed(poll, 350)
     }
 
+    // Headset dicabut / Bluetooth terputus: sistem mengirim "audio akan jadi bising" (suara pindah ke speaker).
+    // Musik dijeda, dan TIDAK lanjut sendiri sampai pengguna menekan play.
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                WebHolder.run(PAUSE_JS)
+                pollSoon()
+            }
+        }
+    }
+    private var noisyRegistered = false
+
     override fun onCreate() {
         super.onCreate()
+        ContextCompat.registerReceiver(
+            this, noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        noisyRegistered = true
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(channelId, "Pemutaran musik", NotificationManager.IMPORTANCE_LOW)
         )
@@ -422,6 +444,10 @@ class KeepAliveService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(poll)
+        if (noisyRegistered) {
+            try { unregisterReceiver(noisyReceiver) } catch (_: IllegalArgumentException) {}
+            noisyRegistered = false
+        }
         if (wakeLock?.isHeld == true) wakeLock?.release()
         session?.release()
         session = null
