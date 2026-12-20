@@ -19,6 +19,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 
 /** Menyimpan satu WebView yang tetap hidup walau Activity ditutup (selama service berjalan). */
@@ -67,6 +68,18 @@ object WebHolder {
         @JavascriptInterface
         fun tick() {
             WebHolder.main.post { WebHolder.onTick?.invoke() }
+        }
+
+        // Lirik bertanda waktu: diunduh di sini (bukan oleh halaman) supaya tidak terhalang aturan keamanan situs.
+        @JavascriptInterface
+        fun fetchLyrics(reqId: String, title: String, artist: String, durationSec: Int) {
+            Thread {
+                val lrc = try { LyricsFetcher.fetch(title, artist, durationSec) } catch (_: Throwable) { "" }
+                WebHolder.run(
+                    "window.__ytLyrDone && window.__ytLyrDone(" +
+                        JSONObject.quote(reqId) + "," + JSONObject.quote(lrc) + ");"
+                )
+            }.start()
         }
     }
 
@@ -424,6 +437,38 @@ object WebHolder {
             '.ytl-item .t span{color:#aaa;font-size:13px}' +
             '.ytl-del{background:none;border:0;color:#888;font-size:20px;padding:6px 10px}' +
             '.ytl-del:active{color:#fff}' +
+            '#ytl-lyr{position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483001;background:#0b0b0b;color:#fff;overflow:hidden;' +
+              'font-family:Roboto,Arial,sans-serif;visibility:hidden;opacity:0;transform:translateY(40px);' +
+              'transition:transform .32s cubic-bezier(.2,.8,.2,1),opacity .24s ease,visibility 0s linear .32s}' +
+            '#ytl-lyr.open{visibility:visible;opacity:1;transform:none;' +
+              'transition:transform .32s cubic-bezier(.2,.8,.2,1),opacity .24s ease,visibility 0s}' +
+            '#ytl-lyr .bg{position:absolute;left:-40px;top:-40px;right:-40px;bottom:-40px;background-size:cover;' +
+              'background-position:center;filter:blur(30px) brightness(.4)}' +
+            '#ytl-lyr .wrap{position:absolute;left:0;top:0;right:0;bottom:0;display:flex;flex-direction:column;' +
+              'padding-top:env(safe-area-inset-top,0px)}' +
+            '#ytl-lyr .head{display:flex;align-items:center;gap:6px;padding:10px 10px 6px}' +
+            '#ytl-lyr .head button{background:none;border:0;color:#fff;font-size:24px;padding:6px 10px}' +
+            '#ytl-lyr .head button:active{opacity:.55}' +
+            '#ytl-lyr .tt{flex:1;min-width:0}' +
+            '#ytl-lyr .tt b{display:block;font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+            '#ytl-lyr .tt span{display:block;font-size:13px;color:rgba(255,255,255,.7);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+            '#ytl-lyr .list{position:relative;flex:1;overflow-y:auto;padding:28vh 22px 30vh;overscroll-behavior:contain}' +
+            '#ytl-lyr .ly-line{font-size:26px;line-height:1.3;font-weight:700;color:rgba(255,255,255,.4);padding:10px 0;' +
+              'transform-origin:left center;transition:color .3s,transform .3s}' +
+            '#ytl-lyr .ly-line:active{color:rgba(255,255,255,.7)}' +
+            '#ytl-lyr .ly-line.on{color:#fff;transform:scale(1.04)}' +
+            '#ytl-lyr .ly-msg{padding-top:10vh;text-align:center;color:rgba(255,255,255,.7);font-size:16px}' +
+            '#ytl-lyr .bar{height:3px;margin:0 18px;background:rgba(255,255,255,.2);border-radius:2px;overflow:hidden}' +
+            '#ytl-lyr .bar i{display:block;height:100%;width:0;background:#fff}' +
+            '#ytl-lyr .ctl{display:flex;align-items:center;justify-content:center;gap:30px;padding:10px 0 16px}' +
+            '#ytl-lyr .ctl button{background:none;border:0;padding:8px;border-radius:50%;line-height:0}' +
+            '#ytl-lyr .ctl button:active{background:rgba(255,255,255,.18)}' +
+            '#ytl-lyr .ctl .pp{background:#fff;padding:12px}' +
+            '#ytl-lyr .ctl .pp path{fill:#000!important}' +
+            '#ytl-lyr-btn{position:fixed;top:calc(env(safe-area-inset-top,0px) + 58px);right:12px;z-index:2147483000;' +
+              'display:none;align-items:center;padding:7px 14px;border-radius:18px;border:0;' +
+              'background:rgba(40,40,40,.88);color:#fff;font:600 13px Roboto,Arial,sans-serif}' +
+            '#ytl-lyr-btn:active{background:rgba(75,75,75,.95)}' +
             '.ytl-empty{padding:40px 24px;color:#aaa;text-align:center;line-height:1.5}';
           (document.head || document.documentElement).appendChild(css);
 
@@ -516,7 +561,8 @@ object WebHolder {
           window.addEventListener('resize', applyPos);
 
           function refresh() {
-            var t = isOpen ? null : currentTrack();
+            var t = (isOpen || lyrOpen) ? null : currentTrack();
+            lyrBtn.style.display = (t && location.pathname === '/watch') ? 'flex' : 'none';
             if (!t) { fab.style.display = 'none'; return; }
             fab.style.display = 'flex';
             if (!drag) applyPos();
@@ -623,6 +669,7 @@ object WebHolder {
 
           function openPage() {
             if (isOpen) return;   // sudah terbuka: jangan render ulang (animasi masuk tidak berulang)
+            if (lyrOpen) closeLyrics();
             try {
               var d = document.querySelector('tp-yt-app-drawer');
               if (d && d.opened) { if (d.close) d.close(); else d.opened = false; }
@@ -644,9 +691,264 @@ object WebHolder {
           window.__ytlOpen = openPage;
           window.__ytlIsOpen = function () { return isOpen; };
           window.__ytlClose = function () {
-            if (isOpen) { closePage(); return true; }
-            return false;
+            var r = false;
+            if (lyrOpen) { closeLyrics(); r = true; }
+            if (isOpen) { closePage(); r = true; }
+            return r;
           };
+
+          // ===== Lirik tersinkron (sumber: LRCLIB, diunduh oleh aplikasi) =====
+          var lyrOpen = false, lyrFor = '', lyrReq = '', lyrLines = null, lyrEls = [], lyrIdx = -1;
+          var lyrCache = {}, lyrTab = null, lyrUserUntil = 0, lyrTimer = null, bypassLyr = false;
+          var P_PLAY = 'M8 5v14l11-7z';
+          var P_PAUSE = 'M6 19h4V5H6v14zm8-14v14h4V5h-4z';
+
+          function svgIcon(d) {
+            var ns = 'http://www.w3.org/2000/svg';
+            var s = document.createElementNS(ns, 'svg');
+            s.setAttribute('viewBox', '0 0 24 24');
+            s.setAttribute('width', '28');
+            s.setAttribute('height', '28');
+            var p = document.createElementNS(ns, 'path');
+            p.setAttribute('d', d);
+            p.setAttribute('fill', '#fff');
+            s.appendChild(p);
+            return { svg: s, path: p };
+          }
+          function mkBtn(cls, d) {
+            var b = document.createElement('button');
+            if (cls) b.className = cls;
+            var ic = svgIcon(d);
+            b.appendChild(ic.svg);
+            b.__path = ic.path;
+            return b;
+          }
+
+          // "[01:23.45] teks" -> [{t: detik, text}] urut waktu (satu baris boleh punya beberapa penanda waktu)
+          function parseLrc(txt) {
+            var out = [];
+            var lines = String(txt || '').split(/\r?\n/);
+            var re = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+            for (var i = 0; i < lines.length; i++) {
+              var line = lines[i];
+              var stamps = [];
+              var m;
+              re.lastIndex = 0;
+              while ((m = re.exec(line)) !== null) {
+                var frac = m[3] ? parseFloat('0.' + m[3]) : 0;
+                stamps.push(parseInt(m[1], 10) * 60 + parseInt(m[2], 10) + frac);
+              }
+              var text = line.replace(/\[[^\]]*\]/g, '').trim();
+              if (!stamps.length || !text) continue;
+              for (var k = 0; k < stamps.length; k++) out.push({ t: stamps[k], text: text });
+            }
+            out.sort(function (a, b) { return a.t - b.t; });
+            return out;
+          }
+          window.__ytParseLrc = parseLrc;
+
+          var lyr = document.createElement('div');
+          lyr.id = 'ytl-lyr';
+          var lyrBg = document.createElement('div');
+          lyrBg.className = 'bg';
+          var lyrWrap = document.createElement('div');
+          lyrWrap.className = 'wrap';
+          var lyrHead = document.createElement('div');
+          lyrHead.className = 'head';
+          var lyrCloseBtn = document.createElement('button');
+          lyrCloseBtn.textContent = '\u2190';
+          lyrCloseBtn.addEventListener('click', function () { closeLyrics(); });
+          var lyrTt = document.createElement('div');
+          lyrTt.className = 'tt';
+          var lyrTitle = document.createElement('b');
+          var lyrArtist = document.createElement('span');
+          lyrTt.appendChild(lyrTitle);
+          lyrTt.appendChild(lyrArtist);
+          lyrHead.appendChild(lyrCloseBtn);
+          lyrHead.appendChild(lyrTt);
+          var lyrList = document.createElement('div');
+          lyrList.className = 'list';
+          var lyrBarWrap = document.createElement('div');
+          lyrBarWrap.className = 'bar';
+          var lyrBar = document.createElement('i');
+          lyrBarWrap.appendChild(lyrBar);
+          var lyrCtl = document.createElement('div');
+          lyrCtl.className = 'ctl';
+          var bPrev = mkBtn('', 'M6 6h2v12H6zm3.5 6l8.5 6V6z');
+          var bPlay = mkBtn('pp', P_PAUSE);
+          var bNext = mkBtn('', 'M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z');
+          bPrev.addEventListener('click', function () {
+            var b = document.querySelector('.previous-button'); if (b) b.click();
+          });
+          bNext.addEventListener('click', function () {
+            var b = document.querySelector('.next-button'); if (b) b.click();
+          });
+          bPlay.addEventListener('click', function () {
+            var v = document.querySelector('video');
+            if (!v) return;
+            if (v.paused) { try { v.play(); } catch (e) {} } else { try { v.pause(); } catch (e) {} }
+          });
+          lyrCtl.appendChild(bPrev);
+          lyrCtl.appendChild(bPlay);
+          lyrCtl.appendChild(bNext);
+          lyrWrap.appendChild(lyrHead);
+          lyrWrap.appendChild(lyrList);
+          lyrWrap.appendChild(lyrBarWrap);
+          lyrWrap.appendChild(lyrCtl);
+          lyr.appendChild(lyrBg);
+          lyr.appendChild(lyrWrap);
+          document.documentElement.appendChild(lyr);
+          // jari menggulir sendiri -> jangan ditarik balik oleh gulir otomatis selama 4 detik
+          lyrList.addEventListener('touchstart', function () { lyrUserUntil = Date.now() + 4000; }, { passive: true });
+          lyrList.addEventListener('wheel', function () { lyrUserUntil = Date.now() + 4000; }, { passive: true });
+
+          var lyrBtn = document.createElement('button');
+          lyrBtn.id = 'ytl-lyr-btn';
+          lyrBtn.textContent = 'Lirik';
+          lyrBtn.addEventListener('click', function () { tick(); openLyrics(null); });
+          document.documentElement.appendChild(lyrBtn);
+
+          function showMsg(msg) {
+            lyrList.textContent = '';
+            lyrEls = [];
+            lyrLines = null;
+            var d = document.createElement('div');
+            d.className = 'ly-msg';
+            d.textContent = msg;
+            lyrList.appendChild(d);
+          }
+          function renderLines(lines) {
+            lyrList.textContent = '';
+            lyrEls = [];
+            lines.forEach(function (l) {
+              var d = document.createElement('div');
+              d.className = 'ly-line';
+              d.textContent = l.text;
+              d.addEventListener('click', function () {
+                var v = document.querySelector('video');
+                if (!v) return;
+                v.currentTime = l.t;               // ketuk baris -> lompat ke bagian itu
+                lyrUserUntil = 0;
+                if (v.paused) { try { v.play(); } catch (e) {} }
+              });
+              lyrList.appendChild(d);
+              lyrEls.push(d);
+            });
+          }
+          function centerOn(el) {
+            var target = el.offsetTop - (lyrList.clientHeight / 2) + (el.offsetHeight / 2);
+            try { lyrList.scrollTo({ top: target, behavior: 'smooth' }); } catch (e) { lyrList.scrollTop = target; }
+          }
+          function syncLyrics() {
+            if (!lyrOpen || !active()) return;
+            var v = document.querySelector('video');
+            if (!v) return;
+            var t = currentTrack();
+            if (t && t.id !== lyrFor) { loadLyrics(t); return; }   // lagu berganti saat lirik terbuka
+            var dur = v.duration || 0;
+            if (dur > 0) lyrBar.style.width = Math.min(100, (v.currentTime / dur) * 100) + '%';
+            bPlay.__path.setAttribute('d', v.paused ? P_PLAY : P_PAUSE);
+            if (!lyrLines || !lyrLines.length) return;
+            var ct = v.currentTime + 0.25;
+            var idx = -1;
+            var i = (lyrIdx >= 0 && lyrLines[lyrIdx].t <= ct) ? lyrIdx : 0;
+            while (i < lyrLines.length && lyrLines[i].t <= ct) { idx = i; i++; }
+            if (idx === lyrIdx) return;
+            if (lyrIdx >= 0 && lyrEls[lyrIdx]) lyrEls[lyrIdx].classList.remove('on');
+            lyrIdx = idx;
+            if (idx >= 0 && lyrEls[idx]) {
+              lyrEls[idx].classList.add('on');
+              if (Date.now() > lyrUserUntil) centerOn(lyrEls[idx]);
+            }
+          }
+          function applyLyrics(lines) {
+            if (!lines) {
+              var tab = lyrTab;
+              if (tab) {
+                // dibuka lewat tab "Lirik" bawaan situs: tidak ada lirik tersinkron -> tampilkan lirik biasa milik situs
+                closeLyrics();
+                toast('Lirik tersinkron tidak tersedia');
+                bypassLyr = true;
+                try { tab.click(); } catch (e) {}
+                bypassLyr = false;
+              } else {
+                showMsg('Lirik tersinkron tidak tersedia untuk lagu ini');
+              }
+              return;
+            }
+            lyrLines = lines;
+            lyrIdx = -1;
+            renderLines(lines);
+            lyrList.scrollTop = 0;
+            syncLyrics();
+          }
+          function loadLyrics(t) {
+            lyrFor = t.id;
+            lyrIdx = -1;
+            lyrLines = null;
+            lyrTitle.textContent = t.title;
+            lyrArtist.textContent = t.artist;
+            var img = document.querySelector('ytmusic-player-bar img.image');
+            var cov = (img && img.src) ? img.src.replace(/=w\d+-h\d+[^&?]*/, '=w544-h544-l90-rj') : (window.__ytCover || t.thumb);
+            if (cov) lyrBg.style.backgroundImage = 'url("' + cov + '")';
+            if (lyrCache[t.id] !== undefined) { applyLyrics(lyrCache[t.id]); return; }
+            showMsg('Memuat lirik\u2026');
+            var v = document.querySelector('video');
+            var dur = (v && isFinite(v.duration)) ? Math.round(v.duration) : 0;
+            lyrReq = t.id + ':' + Date.now();
+            try { AndroidBridge.fetchLyrics(lyrReq, t.title, t.artist, dur); } catch (e) { applyLyrics(null); }
+          }
+          // dipanggil oleh aplikasi setelah lirik selesai diunduh ("" = tidak ada)
+          window.__ytLyrDone = function (reqId, lrc) {
+            if (reqId !== lyrReq) return;                 // jawaban untuk lagu yang sudah berganti
+            var id = reqId.split(':')[0];
+            var lines = parseLrc(lrc);
+            var res = lines.length ? lines : null;
+            lyrCache[id] = res;
+            if (lyrOpen && lyrFor === id) applyLyrics(res);
+          };
+          function openLyrics(tabEl) {
+            if (lyrOpen) return;
+            lyrTab = tabEl || null;
+            lyrOpen = true;
+            lyrFor = '';
+            lyrIdx = -1;
+            fab.style.display = 'none';
+            lyrBtn.style.display = 'none';
+            void lyr.offsetWidth;
+            lyr.classList.add('open');
+            var t = currentTrack();
+            if (t) loadLyrics(t); else applyLyrics(null);
+            if (!lyrTimer) lyrTimer = setInterval(syncLyrics, 200);
+          }
+          function closeLyrics() {
+            lyrOpen = false;
+            lyr.classList.remove('open');
+            if (lyrTimer) { clearInterval(lyrTimer); lyrTimer = null; }
+            lyrTab = null;
+            refresh();
+          }
+          window.__ytLyrIsOpen = function () { return lyrOpen; };
+          window.__ytLyrOpen = function () { openLyrics(null); };
+
+          // Ketuk tab "Lirik" bawaan situs di layar pemutar -> buka lirik tersinkron
+          document.addEventListener('click', function (ev) {
+            if (bypassLyr) return;
+            var path = ev.composedPath ? ev.composedPath() : [ev.target];
+            for (var i = 0; i < path.length; i++) {
+              var n = path[i];
+              if (!n || !n.tagName) continue;
+              if (n.tagName === 'YTMUSIC-PLAYER-PAGE' || n.tagName === 'BODY') break;
+              var isTab = n.tagName === 'TP-YT-PAPER-TAB' || (n.getAttribute && n.getAttribute('role') === 'tab');
+              if (isTab && /^\s*(Lirik|Lyrics)\s*$/i.test(n.textContent || '')) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                ev.stopImmediatePropagation();
+                openLyrics(n);
+                return;
+              }
+            }
+          }, true);
 
           // --- menu kiri: sembunyikan "Buka Aplikasi", ubah "Koleksi" jadi lokal ---
           function isKoleksi(tx) { return /^(Koleksi|Library)( Lokal)?/i.test(tx) && tx.length < 16; }
@@ -792,7 +1094,7 @@ object WebHolder {
           function maintain() {
             pending = false;
             if (!active()) { added = []; return; }          // aplikasi di latar belakang: tidak perlu merapikan tampilan
-            if (isTyping()) { fab.style.display = 'none'; added = []; return; }
+            if (isTyping()) { fab.style.display = 'none'; lyrBtn.style.display = 'none'; added = []; return; }
             cleanDrawer();
             refresh();
             scanErrors();
