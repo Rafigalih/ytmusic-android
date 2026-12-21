@@ -437,6 +437,13 @@ object WebHolder {
             '.ytl-item .t span{color:#aaa;font-size:13px}' +
             '.ytl-del{background:none;border:0;color:#888;font-size:20px;padding:6px 10px}' +
             '.ytl-del:active{color:#fff}' +
+            'ytmusic-chip-cloud-chip-renderer{border-radius:999px!important;background-color:#212121!important;color:#fff!important;' +
+              'border:0!important;transition:background-color .15s,color .15s}' +
+            'ytmusic-chip-cloud-chip-renderer *{color:inherit!important;background:transparent!important;border-color:transparent!important}' +
+            'ytmusic-chip-cloud-chip-renderer[is-selected],ytmusic-chip-cloud-chip-renderer[selected]{background-color:#fff!important;color:#000!important}' +
+            'ytmusic-responsive-list-item-renderer{border-radius:12px;transition:background-color .15s}' +
+            'ytmusic-responsive-list-item-renderer:active{background-color:#1d1d1d}' +
+            '@media (min-width:600px){ytmusic-search-box{max-width:620px;margin-left:auto;margin-right:auto}}' +
             '#ytl-lyr{position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147482999;background:#212121;color:#fff;' +
               'font-family:Roboto,Arial,sans-serif;visibility:hidden;opacity:0;' +
               'transition:opacity .2s ease,visibility 0s linear .2s}' +
@@ -992,12 +999,13 @@ object WebHolder {
             t.style.display = 'none';
           }
 
-          // Kolom cari ala aplikasi YouTube Music: pil gelap tanpa garis tepi (bukan kotak berbingkai ala web).
-          // Elemen yang punya garis tepi dicari lewat gaya yang sebenarnya terpakai, jadi tidak bergantung nama kelas.
+          // Kolom cari berbentuk pil (tinggi 48px, gelap, tanpa garis tepi) dengan petunjuk "Cari lagu, artis, album, lirik...".
+          // Elemen yang punya garis tepi dicari lewat gaya yang sebenarnya terpakai, jadi tidak bergantung nama kelas situs.
+          var SEARCH_HINT = 'Cari lagu, artis, album, lirik...';
           function styleSearchBox() {
             var inp = document.querySelector('ytmusic-search-box input') || document.querySelector('ytmusic-nav-bar input');
             if (!inp) return;
-            var el = inp, box = null, n = 0;
+            var el = inp, box = null, host = null, n = 0;
             while (el && n++ < 8) {
               if (el.nodeType === 1) {
                 if (el.tagName === 'YTMUSIC-NAV-BAR') break;
@@ -1009,15 +1017,18 @@ object WebHolder {
                   el.style.setProperty('box-shadow', 'none', 'important');
                   box = el;
                 }
-                if (el.tagName === 'YTMUSIC-SEARCH-BOX') break;
+                if (el.tagName === 'YTMUSIC-SEARCH-BOX') { host = el; break; }
               }
               el = el.parentElement || (el.getRootNode && el.getRootNode().host) || null;
             }
-            if (box) {
-              box.style.setProperty('background-color', '#212121', 'important');
-              box.style.setProperty('border-radius', '24px', 'important');
+            var target = box || host;
+            if (target) {
+              target.style.setProperty('background-color', '#212121', 'important');
+              target.style.setProperty('border-radius', '999px', 'important');
+              target.style.setProperty('min-height', '48px', 'important');
             }
             inp.style.setProperty('background', 'transparent', 'important');
+            if (inp.placeholder !== SEARCH_HINT) inp.placeholder = SEARCH_HINT;
           }
 
           function cleanDrawer() {
