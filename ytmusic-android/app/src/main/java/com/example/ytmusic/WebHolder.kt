@@ -437,10 +437,10 @@ object WebHolder {
             '.ytl-item .t span{color:#aaa;font-size:13px}' +
             '.ytl-del{background:none;border:0;color:#888;font-size:20px;padding:6px 10px}' +
             '.ytl-del:active{color:#fff}' +
-            'ytmusic-chip-cloud-chip-renderer{border-radius:999px!important;background-color:#212121!important;color:#fff!important;' +
+            '.ytl-chip{border-radius:999px!important;background-color:#212121!important;color:#fff!important;' +
               'border:0!important;transition:background-color .15s,color .15s}' +
-            'ytmusic-chip-cloud-chip-renderer *{color:inherit!important;background:transparent!important;border-color:transparent!important}' +
-            'ytmusic-chip-cloud-chip-renderer[is-selected],ytmusic-chip-cloud-chip-renderer[selected]{background-color:#fff!important;color:#000!important}' +
+            '.ytl-chip *{color:inherit!important;background:transparent!important;border-color:transparent!important}' +
+            '.ytl-chip.ytl-chip-on{background-color:#fff!important;color:#000!important}' +
             'ytmusic-responsive-list-item-renderer{border-radius:12px;transition:background-color .15s}' +
             'ytmusic-responsive-list-item-renderer:active{background-color:#1d1d1d}' +
             '@media (min-width:600px){ytmusic-search-box{max-width:620px;margin-left:auto;margin-right:auto}}' +
@@ -999,37 +999,133 @@ object WebHolder {
             t.style.display = 'none';
           }
 
-          // Kolom cari berbentuk pil (tinggi 48px, gelap, tanpa garis tepi) dengan petunjuk "Cari lagu, artis, album, lirik...".
-          // Elemen yang punya garis tepi dicari lewat gaya yang sebenarnya terpakai, jadi tidak bergantung nama kelas situs.
+          // Kolom cari berbentuk pil (tinggi 48px, gelap #212121, tanpa garis tepi) dengan petunjuk "Cari lagu, artis, album, lirik...".
+          // Struktur elemen situs tidak diketahui, jadi "baris pil" ditentukan dari UKURAN: pembungkus terkecil di atas
+          // kolom teks yang lebarnya hampir sama dengan seluruh kotak cari. Pembungkus lain dibuat transparan tanpa garis.
           var SEARCH_HINT = 'Cari lagu, artis, album, lirik...';
+          function noBorder(el) {
+            el.style.setProperty('border', '0', 'important');
+            el.style.setProperty('box-shadow', 'none', 'important');
+          }
+          function hasBorder(el) {
+            var cs = window.getComputedStyle(el);
+            return ((parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0) +
+                    (parseFloat(cs.borderLeftWidth) || 0)) > 0;
+          }
           function styleSearchBox() {
             var inp = document.querySelector('ytmusic-search-box input') || document.querySelector('ytmusic-nav-bar input');
             if (!inp) return;
-            var el = inp, box = null, host = null, n = 0;
+            if (inp.placeholder !== SEARCH_HINT) inp.placeholder = SEARCH_HINT;
+            inp.style.setProperty('background', 'transparent', 'important');
+            var chain = [], el = inp, n = 0, host = null;
             while (el && n++ < 8) {
               if (el.nodeType === 1) {
                 if (el.tagName === 'YTMUSIC-NAV-BAR') break;
-                var cs = window.getComputedStyle(el);
-                var bw = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0) +
-                         (parseFloat(cs.borderLeftWidth) || 0);
-                if (bw > 0) {
-                  el.style.setProperty('border', '0', 'important');
-                  el.style.setProperty('box-shadow', 'none', 'important');
-                  box = el;
-                }
+                chain.push(el);
                 if (el.tagName === 'YTMUSIC-SEARCH-BOX') { host = el; break; }
               }
               el = el.parentElement || (el.getRootNode && el.getRootNode().host) || null;
             }
-            var target = box || host;
-            if (target) {
-              target.style.setProperty('background-color', '#212121', 'important');
-              target.style.setProperty('border-radius', '999px', 'important');
-              target.style.setProperty('min-height', '48px', 'important');
+            if (!chain.length) return;
+            var top = host || chain[chain.length - 1];
+            var hostW = top.getBoundingClientRect().width;
+            var row = null;
+            for (var i = 0; i < chain.length; i++) {
+              var r = chain[i].getBoundingClientRect();
+              if (r.width >= hostW * 0.8 && r.height >= 36) { row = chain[i]; break; }
             }
-            inp.style.setProperty('background', 'transparent', 'important');
-            if (inp.placeholder !== SEARCH_HINT) inp.placeholder = SEARCH_HINT;
+            if (!row) row = top;
+            for (var j = 0; j < chain.length; j++) {
+              var c = chain[j];
+              if (c === row) continue;
+              c.style.setProperty('background', 'transparent', 'important');
+              if (hasBorder(c)) noBorder(c);
+            }
+            // pembatas (garis) antara kolom cari dan daftar saran biasanya berupa border pada saudara/ayah
+            for (var k = 0; k < chain.length; k++) {
+              var par = chain[k].parentElement;
+              if (!par) continue;
+              for (var m = 0; m < par.children.length; m++) {
+                var sib = par.children[m];
+                if (sib !== chain[k] && hasBorder(sib)) noBorder(sib);
+              }
+            }
+            row.style.setProperty('background-color', '#212121', 'important');
+            row.style.setProperty('border-radius', '999px', 'important');
+            row.style.setProperty('min-height', '48px', 'important');
+            noBorder(row);
+            // baris yang ikut memuat area saran kosong terlalu tinggi untuk pil -> batasi; saran yang muncul tetap terlihat di bawahnya
+            var rr = row.getBoundingClientRect();
+            if (row.__ytlMH || rr.height > 64) {
+              row.__ytlMH = true;
+              row.style.setProperty('max-height', '56px', 'important');
+              row.style.setProperty('overflow', 'visible', 'important');
+            }
           }
+
+          // Chip filter hasil pencarian (kecil) dibuat pil; chip besar (kartu suasana hati/genre) dibiarkan apa adanya
+          function styleChips() {
+            var cs = document.querySelectorAll('ytmusic-chip-cloud-chip-renderer');
+            for (var i = 0; i < cs.length; i++) {
+              var c = cs[i];
+              var r = c.getBoundingClientRect();
+              if (r.height <= 0) continue;
+              var small = r.height <= 56;
+              if (small) c.classList.add('ytl-chip'); else c.classList.remove('ytl-chip');
+              var sel = small && (c.hasAttribute('is-selected') || c.hasAttribute('selected') || c.classList.contains('selected'));
+              if (sel) c.classList.add('ytl-chip-on'); else c.classList.remove('ytl-chip-on');
+            }
+          }
+
+          // Info struktur halaman untuk perbaikan tampilan: tahan lama tab "Telusuri" di bilah bawah, lalu kirim tangkapan layarnya
+          function descr(e) {
+            var r = e.getBoundingClientRect();
+            var cs = window.getComputedStyle(e);
+            var cls = (typeof e.className === 'string') ? e.className.trim().split(/\s+/).slice(0, 3).join('.') : '';
+            return e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (cls ? '.' + cls : '') +
+              ' ' + Math.round(r.width) + 'x' + Math.round(r.height) +
+              ' bg=' + (cs.backgroundColor || '') +
+              ' bd=' + [cs.borderTopWidth, cs.borderBottomWidth, cs.borderLeftWidth].join('/') +
+              ' rad=' + (cs.borderRadius || '');
+          }
+          window.__ytDebugSearch = function () {
+            var out = [];
+            var inp = document.querySelector('ytmusic-search-box input') || document.querySelector('ytmusic-nav-bar input');
+            if (inp) {
+              out.push('RANTAI DARI INPUT KE ATAS:');
+              var el = inp, n = 0;
+              while (el && n++ < 10) {
+                if (el.nodeType === 1) {
+                  out.push((n < 10 ? ' ' : '') + n + ' ' + descr(el));
+                  var par = el.parentElement;
+                  if (par) {
+                    for (var m = 0; m < par.children.length && m < 8; m++) {
+                      var sb = par.children[m];
+                      if (sb !== el) out.push('     saudara: ' + descr(sb));
+                    }
+                  }
+                  if (el.tagName === 'YTMUSIC-NAV-BAR') break;
+                }
+                el = el.parentElement || (el.getRootNode && el.getRootNode().host) || null;
+              }
+            } else {
+              out.push('Kolom cari tidak ditemukan (buka halaman pencarian dulu, lalu tahan lagi).');
+            }
+            var chips = document.querySelectorAll('ytmusic-chip-cloud-chip-renderer');
+            out.push('CHIP: ' + chips.length);
+            for (var i = 0; i < chips.length && i < 4; i++) out.push(' ' + descr(chips[i]) + ' attr=' + (chips[i].getAttributeNames ? chips[i].getAttributeNames().join(',') : ''));
+            var box = document.getElementById('ytl-dbg');
+            if (!box) {
+              box = document.createElement('pre');
+              box.id = 'ytl-dbg';
+              box.style.cssText = 'position:fixed;left:0;right:0;top:0;bottom:0;z-index:2147483647;margin:0;padding:12px;' +
+                'background:rgba(0,0,0,.94);color:#7CFC00;font:10px/1.35 monospace;overflow:auto;white-space:pre-wrap;word-break:break-all';
+              box.addEventListener('click', function () { box.style.display = 'none'; });
+              document.documentElement.appendChild(box);
+            }
+            box.textContent = out.join('\n') + '\n\n(ketuk layar untuk menutup)';
+            box.style.display = 'block';
+          };
 
           function cleanDrawer() {
             var es = document.querySelectorAll('ytmusic-guide-entry-renderer');
@@ -1053,6 +1149,7 @@ object WebHolder {
             dismissAppPrompt();
             hideNavMenu();
             styleSearchBox();
+            styleChips();
           }
 
           function inKoleksi(ev) {
