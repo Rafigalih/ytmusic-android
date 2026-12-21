@@ -1029,10 +1029,13 @@ object WebHolder {
             if (!chain.length) return;
             var top = host || chain[chain.length - 1];
             var hostW = top.getBoundingClientRect().width;
+            // Baris pil harus selebar seluruh kotak cari (>= 97%) supaya ikon kiri/kanan ada DI DALAM pil dan
+            // menutupi ikon menu bilah atas di belakangnya. (Dengan batas 80% yang dulu, yang terpilih hanya
+            // pembungkus kolom teks sehingga pil tidak penuh dan ikon menu tampak menumpuk.)
             var row = null;
             for (var i = 0; i < chain.length; i++) {
               var r = chain[i].getBoundingClientRect();
-              if (r.width >= hostW * 0.8 && r.height >= 36) { row = chain[i]; break; }
+              if (r.width >= hostW * 0.97 && r.height >= 36) { row = chain[i]; break; }
             }
             if (!row) row = top;
             for (var j = 0; j < chain.length; j++) {
@@ -1041,13 +1044,16 @@ object WebHolder {
               c.style.setProperty('background', 'transparent', 'important');
               if (hasBorder(c)) noBorder(c);
             }
-            // pembatas (garis) antara kolom cari dan daftar saran biasanya berupa border pada saudara/ayah
+            // saudara dari rantai: pembatas bergaris dihapus; area saran yang KOSONG (pendek, mis. 24px) tetap berlatar
+            // hitam dan menimpa dasar pil -> dibuat transparan. Daftar saran yang berisi (tinggi >= 40px) tetap berlatar.
             for (var k = 0; k < chain.length; k++) {
               var par = chain[k].parentElement;
               if (!par) continue;
               for (var m = 0; m < par.children.length; m++) {
                 var sib = par.children[m];
-                if (sib !== chain[k] && hasBorder(sib)) noBorder(sib);
+                if (sib === chain[k] || chain.indexOf(sib) >= 0) continue;
+                if (hasBorder(sib)) noBorder(sib);
+                if (sib.getBoundingClientRect().height < 40) sib.style.setProperty('background', 'transparent', 'important');
               }
             }
             row.style.setProperty('background-color', '#212121', 'important');
