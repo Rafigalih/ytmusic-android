@@ -247,13 +247,20 @@ class MainActivity : AppCompatActivity() {
         b.setBackgroundColor(COLOR_BG)
         items.clear()
         addItem(b, d, R.drawable.ic_nav_home, "Beranda") { onNavTap(0) }
-        addItem(b, d, R.drawable.ic_nav_search, "Telusuri") { onNavTap(1) }
+        addItem(b, d, R.drawable.ic_nav_search, "Telusuri", {
+            // Tahan lama: tampilkan info struktur halaman (untuk membantu menyesuaikan tampilan pencarian)
+            bar.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            WebHolder.run("window.__ytDebugSearch && window.__ytDebugSearch();")
+        }) { onNavTap(1) }
         addItem(b, d, R.drawable.ic_nav_library, "Koleksi") { onNavTap(2) }
         addItem(b, d, R.drawable.ic_nav_timer, timerLabel()) { showTimerDialog() }
         return b
     }
 
-    private fun addItem(parent: LinearLayout, d: Float, iconRes: Int, label: String, onClick: () -> Unit) {
+    private fun addItem(
+        parent: LinearLayout, d: Float, iconRes: Int, label: String,
+        onLong: (() -> Unit)? = null, onClick: () -> Unit
+    ) {
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
         box.gravity = Gravity.CENTER
@@ -274,6 +281,7 @@ class MainActivity : AppCompatActivity() {
         t.setPadding(0, (2 * d).toInt(), 0, 0)
         box.addView(t)
         box.setOnClickListener { onClick() }
+        if (onLong != null) box.setOnLongClickListener { onLong(); true }
         parent.addView(box, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         items.add(NavItem(box, icon, t))
     }
