@@ -77,6 +77,19 @@ object WebHolder {
             WebHolder.main.post { WebHolder.onOverlayFail?.invoke() }
         }
 
+        // Bagikan lagu lewat menu berbagi Android (tombol bagikan di mode lirik)
+        @JavascriptInterface
+        fun share(text: String) {
+            WebHolder.main.post {
+                try {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                    val chooser = Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    WebHolder.webView?.context?.startActivity(chooser)
+                } catch (_: Exception) {
+                }
+            }
+        }
+
         @JavascriptInterface
         fun tick() {
             WebHolder.main.post { WebHolder.onTick?.invoke() }
@@ -457,20 +470,46 @@ object WebHolder {
             'ytmusic-responsive-list-item-renderer:active{background-color:#1d1d1d}' +
             '@media (min-width:600px){ytmusic-search-box{max-width:620px;margin-left:auto;margin-right:auto}}' +
             'html.ytl-ov ytmusic-player-bar{bottom:var(--ytl-bar,0px)!important}' +
-            '#ytl-lyr{position:fixed;left:0;top:0;right:0;bottom:var(--ytl-bar,0px);z-index:2147482999;background:#212121;color:#fff;' +
-              'font-family:Roboto,Arial,sans-serif;visibility:hidden;opacity:0;' +
-              'transition:opacity .2s ease,visibility 0s linear .2s}' +
-            '#ytl-lyr.open{visibility:visible;opacity:1;transition:opacity .2s ease,visibility 0s}' +
-            '#ytl-lyr .list{position:absolute;left:0;top:0;right:0;bottom:0;overflow-y:auto;padding:20vh 20px 24vh;' +
-              'overscroll-behavior:contain}' +
-            '#ytl-lyr .ly-line{font-size:21px;line-height:1.35;font-weight:700;color:rgba(255,255,255,.42);padding:9px 0;' +
-              'transition:color .12s linear}' +
-            '#ytl-lyr .ly-line:active{color:rgba(255,255,255,.75)}' +
-            '#ytl-lyr .ly-line.on{color:#fff}' +
-            '#ytl-lyr .off{position:absolute;top:6px;right:8px;z-index:2;display:flex;align-items:center;gap:2px;' +
-              'background:rgba(0,0,0,.5);border-radius:14px;padding:1px 4px;font-size:11px;color:rgba(255,255,255,.85)}' +
-            '#ytl-lyr .off button{background:none;border:0;color:#fff;font-size:17px;padding:2px 9px;line-height:1}' +
-            '#ytl-lyr .off button:active{opacity:.5}' +
+            '#ytl-lyr{position:fixed;left:0;top:0;right:0;bottom:var(--ytl-bar,0px);z-index:2147482999;background:#333;color:#fff;' +
+              'font-family:Roboto,Arial,sans-serif;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top,0px);' +
+              'visibility:hidden;opacity:0;transform:translateY(24px);' +
+              'transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .2s ease,visibility 0s linear .28s}' +
+            '#ytl-lyr.open{visibility:visible;opacity:1;transform:none;' +
+              'transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .2s ease,visibility 0s}' +
+            '#ytl-lyr .head{display:flex;align-items:center;padding:10px 6px 6px;flex:none}' +
+            '#ytl-lyr .ic{background:none;border:0;padding:10px;line-height:0;border-radius:50%}' +
+            '#ytl-lyr .ic:active{background:rgba(255,255,255,.14)}' +
+            '#ytl-lyr .tt{flex:1;min-width:0;text-align:center}' +
+            '#ytl-lyr .tt b{display:block;font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+            '#ytl-lyr .tt span{display:block;font-size:13px;color:rgba(255,255,255,.8);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+            '#ytl-lyr .list{position:relative;flex:1;min-height:0;overflow-y:auto;padding:30vh 22px 45vh;overscroll-behavior:contain;' +
+              '-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 7%,#000 90%,transparent 100%);' +
+              'mask-image:linear-gradient(to bottom,transparent 0,#000 7%,#000 90%,transparent 100%)}' +
+            '#ytl-lyr .ly-line{font-size:var(--lysz,22px);line-height:1.28;font-weight:700;color:rgba(255,255,255,.68);' +
+              'width:73.5%;padding:16px 0;transform-origin:left center;' +
+              'transition:transform .22s cubic-bezier(.2,.8,.2,1),color .15s linear}' +
+            '#ytl-lyr .ly-line:active{color:#fff}' +
+            '#ytl-lyr .ly-line.on{transform:scale(1.36);color:#fff}' +
+            '#ytl-lyr .bot{flex:none;padding:6px 18px 14px}' +
+            '#ytl-lyr .sk{position:relative;height:26px;touch-action:none}' +
+            '#ytl-lyr .trk{position:absolute;left:0;right:0;top:11px;height:4px;border-radius:2px;background:rgba(255,255,255,.28)}' +
+            '#ytl-lyr .fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:2px;background:#fff}' +
+            '#ytl-lyr .dot{position:absolute;top:-4px;left:0;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:#fff}' +
+            '#ytl-lyr .times{display:flex;justify-content:space-between;font-size:11px;color:rgba(255,255,255,.75)}' +
+            '#ytl-lyr .ctl{position:relative;display:flex;align-items:center;justify-content:center;padding-top:12px}' +
+            '#ytl-lyr .pp{width:72px;height:72px;border:0;border-radius:50%;background:#fff;line-height:0;' +
+              'display:flex;align-items:center;justify-content:center}' +
+            '#ytl-lyr .pp path{fill:#000!important}' +
+            '#ytl-lyr .pp:active{background:#e6e6e6}' +
+            '#ytl-lyr .share{position:absolute;right:-8px;top:34px}' +
+            '#ytl-lyr .menu{position:absolute;top:56px;right:10px;z-index:3;background:#1f1f1f;border-radius:12px;padding:10px 12px;' +
+              'display:none;font-size:13px;box-shadow:0 4px 18px rgba(0,0,0,.5)}' +
+            '#ytl-lyr .menu.show{display:block}' +
+            '#ytl-lyr .menu .row{display:flex;align-items:center;gap:8px;margin-top:6px}' +
+            '#ytl-lyr .menu button{background:#333;border:0;color:#fff;font-size:18px;width:34px;height:34px;border-radius:50%}' +
+            '#ytl-lyr .menu button:active{background:#444}' +
+            '#ytl-lyr .menu .hint{color:rgba(255,255,255,.6);font-size:11px;margin-top:6px;max-width:190px}' +
+            '#ytl-lyr .menu .sec{margin-top:12px}' +
             '.ytl-empty{padding:40px 24px;color:#aaa;text-align:center;line-height:1.5}';
           (document.head || document.documentElement).appendChild(css);
 
@@ -723,8 +762,10 @@ object WebHolder {
           window.__ytlOpen = openPage;
           window.__ytlIsOpen = function () { return isOpen; };
           window.__ytlClose = function () {
-            if (isOpen) { closePage(); return true; }
-            return false;
+            var r = false;
+            if (lyrShown) { dismissLyr(); r = true; }      // tombol Kembali menutup mode lirik dulu
+            if (isOpen) { closePage(); r = true; }
+            return r;
           };
 
           // ===== Lirik tersinkron DI DALAM tab "Lirik" bawaan (sumber: LRCLIB, diunduh oleh aplikasi) =====
@@ -732,10 +773,17 @@ object WebHolder {
           // saat tab "Lirik" terpilih DAN lirik tersinkron tersedia. Kalau tidak, lirik biasa milik situs tetap terlihat.
           var lyrCache = {}, lyrAsked = {}, lyrPending = {}, lyrSeq = 0, lyrSeen = { key: '', n: 0 };
           var lyrLines = null, lyrEls = [], lyrIdx = -1, lyrKey = '', lyrShown = false, lyrRaf = 0, lyrTabEl = null;
-          var lyrUserUntil = 0, lyrClickSel = false, lyrScrollAnim = 0;
+          var lyrUserUntil = 0, lyrClickSel = false, lyrScrollAnim = 0, lyrDismissed = '', lyrSeeking = false;
+          var P_PLAY = 'M8 5v14l11-7z';
+          var P_PAUSE = 'M6 19h4V5H6v14zm8-14v14h4V5h-4z';
           // Baris dinyalakan SEDIKIT SEBELUM waktunya (detik) untuk menutup jeda tampilan + jeda keluaran audio.
           // Bisa disetel dengan tombol - / + di pojok panel (tersimpan di HP).
           var lyrOff = 0.5;
+          var lyrSize = 22;   // px untuk baris biasa; baris aktif 1,36x. Bisa disetel di menu titik tiga.
+          try {
+            var sz = parseFloat(localStorage.getItem('yt_lyr_sz'));
+            if (isFinite(sz)) lyrSize = Math.max(14, Math.min(36, sz));
+          } catch (e) {}
           try {
             var so = parseFloat(localStorage.getItem('yt_lyr_off'));
             if (isFinite(so)) lyrOff = Math.max(-2, Math.min(3, so));
@@ -764,37 +812,151 @@ object WebHolder {
           }
           window.__ytParseLrc = parseLrc;
 
-          var lyr = document.createElement('div');
+          function mkIcon(cls, d, size) {
+            var ns = 'http://www.w3.org/2000/svg';
+            var b = document.createElement('button');
+            if (cls) b.className = cls;
+            var sv = document.createElementNS(ns, 'svg');
+            sv.setAttribute('viewBox', '0 0 24 24');
+            sv.setAttribute('width', String(size || 24));
+            sv.setAttribute('height', String(size || 24));
+            var pth = document.createElementNS(ns, 'path');
+            pth.setAttribute('d', d);
+            pth.setAttribute('fill', '#fff');
+            sv.appendChild(pth);
+            b.appendChild(sv);
+            b.__path = pth;
+            return b;
+          }
+          function mkDiv(cls) { var d = document.createElement('div'); d.className = cls; return d; }
+
+          // Layar penuh seperti tampilan lirik aplikasi resmi: header, daftar lirik, bilah progres, putar/jeda, bagikan
+          var lyr = mkDiv('');
           lyr.id = 'ytl-lyr';
-          var lyrList = document.createElement('div');
-          lyrList.className = 'list';
-          var lyrOffBox = document.createElement('div');
-          lyrOffBox.className = 'off';
+          var lyrHead = mkDiv('head');
+          var bClose = mkIcon('ic', 'M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z', 28);
+          var lyrTt = mkDiv('tt');
+          var lyrTitle = document.createElement('b');
+          var lyrArtist = document.createElement('span');
+          lyrTt.appendChild(lyrTitle);
+          lyrTt.appendChild(lyrArtist);
+          var bMore = mkIcon('ic', 'M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z', 24);
+          lyrHead.appendChild(bClose);
+          lyrHead.appendChild(lyrTt);
+          lyrHead.appendChild(bMore);
+
+          // menu titik tiga: penyetelan sinkron
+          var lyrMenu = mkDiv('menu');
+          var mLbl = document.createElement('div');
+          mLbl.textContent = 'Sinkron lirik';
+          var mRow = mkDiv('row');
           var bMinus = document.createElement('button');
           bMinus.textContent = '\u2212';
           var lyrOffLbl = document.createElement('span');
           var bPlus = document.createElement('button');
           bPlus.textContent = '+';
-          lyrOffBox.appendChild(bMinus);
-          lyrOffBox.appendChild(lyrOffLbl);
-          lyrOffBox.appendChild(bPlus);
+          mRow.appendChild(bMinus);
+          mRow.appendChild(lyrOffLbl);
+          mRow.appendChild(bPlus);
+          var mHint = mkDiv('hint');
+          mHint.textContent = 'Naikkan (+) bila lirik terasa telat, turunkan (\u2212) bila terlalu cepat.';
+          lyrMenu.appendChild(mLbl);
+          lyrMenu.appendChild(mRow);
+          lyrMenu.appendChild(mHint);
+          var sLbl = mkDiv('sec');
+          sLbl.textContent = 'Ukuran teks';
+          var sRow = mkDiv('row');
+          var bSmaller = document.createElement('button');
+          bSmaller.textContent = 'A−';
+          var lyrSizeLbl = document.createElement('span');
+          var bBigger = document.createElement('button');
+          bBigger.textContent = 'A+';
+          sRow.appendChild(bSmaller);
+          sRow.appendChild(lyrSizeLbl);
+          sRow.appendChild(bBigger);
+          lyrMenu.appendChild(sLbl);
+          lyrMenu.appendChild(sRow);
+
+          var lyrList = mkDiv('list');
+          var lyrBot = mkDiv('bot');
+          var lyrSk = mkDiv('sk');
+          var lyrTrk = mkDiv('trk');
+          var lyrFill = mkDiv('fill');
+          var lyrDot = mkDiv('dot');
+          lyrTrk.appendChild(lyrFill);
+          lyrTrk.appendChild(lyrDot);
+          lyrSk.appendChild(lyrTrk);
+          var lyrTimes = mkDiv('times');
+          var lyrCur = document.createElement('span');
+          var lyrTot = document.createElement('span');
+          lyrTimes.appendChild(lyrCur);
+          lyrTimes.appendChild(lyrTot);
+          var lyrCtl = mkDiv('ctl');
+          var bPP = mkIcon('pp', P_PAUSE, 36);
+          var bShare = mkIcon('ic share', 'M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z', 24);
+          lyrCtl.appendChild(bPP);
+          lyrCtl.appendChild(bShare);
+          lyrBot.appendChild(lyrSk);
+          lyrBot.appendChild(lyrTimes);
+          lyrBot.appendChild(lyrCtl);
+          lyr.appendChild(lyrHead);
+          lyr.appendChild(lyrMenu);
           lyr.appendChild(lyrList);
-          lyr.appendChild(lyrOffBox);
+          lyr.appendChild(lyrBot);
           document.documentElement.appendChild(lyr);
 
           function setOff(v) {
             lyrOff = Math.max(-2, Math.min(3, Math.round(v * 100) / 100));
-            lyrOffLbl.textContent = 'Sinkron ' + (lyrOff >= 0 ? '+' : '') + lyrOff.toFixed(2) + ' dtk';
+            lyrOffLbl.textContent = (lyrOff >= 0 ? '+' : '') + lyrOff.toFixed(2) + ' dtk';
             try { localStorage.setItem('yt_lyr_off', String(lyrOff)); } catch (e) {}
           }
           setOff(lyrOff);
+          function setSize(v) {
+            lyrSize = Math.max(14, Math.min(36, Math.round(v)));
+            lyr.style.setProperty('--lysz', lyrSize + 'px');
+            lyrSizeLbl.textContent = lyrSize + ' px';
+            try { localStorage.setItem('yt_lyr_sz', String(lyrSize)); } catch (e) {}
+            // ukuran berubah -> posisi baris berubah; pusatkan lagi baris yang sedang menyala
+            setTimeout(function () { if (lyrIdx >= 0 && lyrEls[lyrIdx]) animateTo(lyrEls[lyrIdx]); }, 40);
+          }
+          setSize(lyrSize);
+          bSmaller.addEventListener('click', function () { setSize(lyrSize - 2); });
+          bBigger.addEventListener('click', function () { setSize(lyrSize + 2); });
           bMinus.addEventListener('click', function () { setOff(lyrOff - 0.25); });
           bPlus.addEventListener('click', function () { setOff(lyrOff + 0.25); });
+          bMore.addEventListener('click', function () {
+            if (lyrMenu.classList.contains('show')) lyrMenu.classList.remove('show'); else lyrMenu.classList.add('show');
+          });
+          bClose.addEventListener('click', function () { dismissLyr(); });
+          bPP.addEventListener('click', function () {
+            var v = document.querySelector('video');
+            if (!v) return;
+            if (v.paused) { try { v.play(); } catch (e) {} } else { try { v.pause(); } catch (e) {} }
+          });
+          bShare.addEventListener('click', function () {
+            var t = currentTrack();
+            if (!t) return;
+            var txt = t.title + (t.artist ? ' - ' + t.artist : '') + '\nhttps://music.youtube.com/watch?v=' + t.id;
+            try { AndroidBridge.share(txt); } catch (e) {}
+          });
+          // geser / ketuk bilah progres untuk berpindah posisi
+          function seekFrom(ev) {
+            var pt = (ev.touches && ev.touches[0]) || (ev.changedTouches && ev.changedTouches[0]) || ev;
+            var r = lyrSk.getBoundingClientRect();
+            var ratio = Math.min(1, Math.max(0, (pt.clientX - r.left) / (r.width || 1)));
+            var v = document.querySelector('video');
+            if (v && v.duration && isFinite(v.duration)) v.currentTime = ratio * v.duration;
+          }
+          lyrSk.addEventListener('touchstart', function (e) { lyrSeeking = true; seekFrom(e); }, { passive: true });
+          lyrSk.addEventListener('touchmove', function (e) { if (lyrSeeking) { seekFrom(e); if (e.cancelable) e.preventDefault(); } }, { passive: false });
+          lyrSk.addEventListener('touchend', function () { lyrSeeking = false; }, { passive: true });
+          lyrSk.addEventListener('click', seekFrom);
 
           // jari menggulir sendiri -> jangan ditarik balik oleh gulir otomatis selama 4 detik
           function userScrolling() {
             lyrUserUntil = Date.now() + 4000;
             if (lyrScrollAnim) { cancelAnimationFrame(lyrScrollAnim); lyrScrollAnim = 0; }
+            lyrMenu.classList.remove('show');
           }
           lyrList.addEventListener('touchstart', userScrolling, { passive: true });
           lyrList.addEventListener('wheel', userScrolling, { passive: true });
@@ -916,57 +1078,77 @@ object WebHolder {
               if (Date.now() > lyrUserUntil) animateTo(lyrEls[idx]);
             }
           }
-          function bgOf(el) {
-            for (var n = el, k = 0; n && k < 10; n = n.parentElement, k++) {
-              var c = window.getComputedStyle(n).backgroundColor || '';
-              var m = c.match(/rgba?\(([^)]+)\)/);
-              if (m) {
-                var p = m[1].split(',');
-                if (p.length < 4 || parseFloat(p[3]) > 0.5) return c;
-              }
-            }
-            return '#212121';
+          function lyrFmt(t) {
+            t = Math.max(0, Math.floor(t || 0));
+            var m = Math.floor(t / 60), sc = t % 60;
+            return m + ':' + (sc < 10 ? '0' : '') + sc;
+          }
+          function updateBar() {
+            var v = document.querySelector('video');
+            if (!v) return;
+            var dur = (v.duration && isFinite(v.duration)) ? v.duration : 0;
+            var ct = v.currentTime || 0;
+            var pr = dur > 0 ? Math.min(100, Math.max(0, (ct / dur) * 100)) : 0;
+            lyrFill.style.width = pr + '%';
+            lyrDot.style.left = pr + '%';
+            var a1 = lyrFmt(ct), a2 = lyrFmt(dur);
+            if (lyrCur.textContent !== a1) lyrCur.textContent = a1;
+            if (lyrTot.textContent !== a2) lyrTot.textContent = a2;
+            bPP.__path.setAttribute('d', v.paused ? P_PLAY : P_PAUSE);
           }
           function hideLyr() {
             if (!lyrShown) return;
             lyrShown = false;
             lyr.classList.remove('open');
+            lyrMenu.classList.remove('show');
           }
-          // mengikuti posisi deretan tab setiap frame selama panel tampil (halaman bisa sedang bergulir)
           function lyrFrame() {
             lyrRaf = 0;
             if (!lyrShown) return;
-            if (!lyrTabEl || !lyrTabEl.isConnected) { hideLyr(); return; }
-            var strip = lyrTabEl.closest ? lyrTabEl.closest('tp-yt-paper-tabs') : null;
-            var r = (strip || lyrTabEl).getBoundingClientRect();
-            var top = Math.max(0, Math.round(r.bottom));
-            if (window.innerHeight - top < 100) { lyr.style.visibility = 'hidden'; }
-            else { lyr.style.visibility = ''; lyr.style.top = top + 'px'; }
             syncLyrics();
+            updateBar();
             lyrRaf = requestAnimationFrame(lyrFrame);
           }
-          function showLyr(tab) {
-            lyrTabEl = tab;
+          function showLyr(t) {
+            if (lyrTitle.textContent !== t.title) lyrTitle.textContent = t.title;
+            if (lyrArtist.textContent !== t.artist) lyrArtist.textContent = t.artist;
             if (!lyrShown) {
               lyrShown = true;
-              lyr.style.backgroundColor = bgOf(tab.closest ? (tab.closest('tp-yt-paper-tabs') || tab) : tab);
               lyr.classList.add('open');
             }
             if (!lyrRaf) lyrRaf = requestAnimationFrame(lyrFrame);
+          }
+          // tombol panah turun / Kembali: tutup mode lirik dan kembali ke tab pertama supaya tab Lirik tidak terus terpilih
+          function dismissLyr() {
+            var t = currentTrack();
+            lyrDismissed = t ? keyOf(t) : lyrKey;
+            hideLyr();
+            var strip = (lyrTabEl && lyrTabEl.closest) ? lyrTabEl.closest('tp-yt-paper-tabs') : null;
+            var all = (strip || document).querySelectorAll('tp-yt-paper-tab, [role="tab"]');
+            for (var i = 0; i < all.length; i++) {
+              if (!isLyrText(all[i])) {
+                lyrClickSel = false;
+                try { all[i].click(); } catch (e) {}
+                break;
+              }
+            }
           }
           // penentu tampil / tidak (ringan; 4x per detik)
           function lyrTick() {
             if (!active() || location.pathname !== '/watch') { hideLyr(); return; }
             var tab = findLyrTab();
             var t = currentTrack();
-            if (!tab || !t || !tabIsSelected(tab)) { hideLyr(); return; }
+            if (!tab || !t) { hideLyr(); return; }
+            lyrTabEl = tab;
+            if (!tabIsSelected(tab)) { lyrDismissed = ''; hideLyr(); return; }
             var key = keyOf(t);
+            if (lyrDismissed === key) { hideLyr(); return; }   // baru saja ditutup pengguna
             if (key !== lyrKey) { lyrKey = key; lyrLines = null; lyrEls = []; lyrIdx = -1; }
             if (lyrCache[key] === undefined && !lyrAsked[key]) requestLyrics(t);   // belum sempat diunduh
             var lines = lyrCache[key];
             if (!lines) { hideLyr(); return; }      // belum ada / tidak ada -> lirik biasa milik situs tetap tampil
             if (lyrLines !== lines) { lyrLines = lines; renderLines(lines); }
-            showLyr(tab);
+            showLyr(t);
           }
           setInterval(lyrTick, 250);
           window.__ytLyrIsOpen = function () { return lyrShown; };
