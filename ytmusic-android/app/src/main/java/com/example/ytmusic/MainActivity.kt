@@ -46,12 +46,15 @@ class MainActivity : AppCompatActivity() {
         const val COLOR_OFF = 0xFF909090.toInt()
         const val COLOR_BG = 0xFF0F0F0F.toInt()
         const val COLOR_RED = 0xFFFF0033.toInt()
+        const val BAR_DP = 58            // tinggi bilah bawah (dp)
+        const val BAR_ALPHA = 0xCC       // kepekatan bilah saat menimpa halaman: 0xCC = 80% (ubah ke 0x99 = 60% agar lebih transparan)
     }
 
-    private lateinit var root: LinearLayout
+    private lateinit var root: FrameLayout
+    private lateinit var contentBox: FrameLayout
     private lateinit var swipe: SwipeRefreshLayout
     private lateinit var webView: WebView
-    private lateinit var divider: View
+    private lateinit var barBox: LinearLayout
     private lateinit var bar: LinearLayout
     private lateinit var progress: View
     private var splash: View? = null
@@ -60,6 +63,8 @@ class MainActivity : AppCompatActivity() {
     private var active = 0
     private var navLockUntil = 0L
     private var keyboardUp = false
+    private var playerOpen = false          // layar pemutar penuh terbuka -> bilah tidak menimpa halaman
+    private var overlayAllowed = true       // jadi false bila mini player tidak mau naik (cadangan aman: bilah solid)
     private var loadFinished = true
     private var searchTries = 0
 
@@ -105,7 +110,8 @@ class MainActivity : AppCompatActivity() {
         )
 
         // Area isi: halaman + (layar pembuka) + garis progres tipis di paling atas
-        val content = FrameLayout(this)
+        contentBox = FrameLayout(this)
+        val content = contentBox
         content.addView(
             swipe,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -136,18 +142,27 @@ class MainActivity : AppCompatActivity() {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (2.5f * d).toInt(), Gravity.TOP)
         )
 
-        root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
+        // Halaman memenuhi layar; bilah bawah ditaruh di atasnya (semi-transparan) sehingga isi halaman terlihat samar di baliknya
+        root = FrameLayout(this)
         root.setBackgroundColor(COLOR_BG)
-        root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(
+            content,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
 
-        divider = View(this)
-        divider.setBackgroundColor(0xFF2A2A2A.toInt())
-        root.addView(divider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1))
-
+        val divider = View(this)
+        divider.setBackgroundColor(0x33FFFFFF)
         bar = buildBar(d)
-        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (58 * d).toInt()))
+        barBox = LinearLayout(this)
+        barBox.orientation = LinearLayout.VERTICAL
+        barBox.addView(divider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1))
+        barBox.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (BAR_DP * d).toInt()))
+        root.addView(
+            barBox,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+        )
         setContentView(root)
+        applyBarMode()
         setActive(0, false)
 
         // Sembunyikan bilah bawah (dengan animasi halus) saat keyboard terbuka
@@ -159,6 +174,7 @@ class MainActivity : AppCompatActivity() {
             if (keyboard != keyboardUp) {
                 keyboardUp = keyboard
                 animateBar(!keyboard)
+                applyBarMode()
             }
         }
 
@@ -219,10 +235,24 @@ class MainActivity : AppCompatActivity() {
                 handler.removeCallbacks(stopRefresh)
                 handler.postDelayed(stopRefresh, 250)
             }
+            pushBarToPage()   // halaman baru dimuat: pasang ulang tinggi bilah
+        }
+        WebHolder.onPlayer = { open ->
+            if (playerOpen != open) {
+                playerOpen = open
+                applyBarMode()
+            }
+        }
+        WebHolder.onOverlayFail = {
+            if (overlayAllowed) {
+                overlayAllowed = false
+                applyBarMode()
+            }
         }
         WebHolder.onTick = { bar.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
         WebHolder.onLost = { restart -> if (restart) recreate() else finishAndRemoveTask() }
         WebHolder.run("window.__ytActive = true; window.__ytResync && window.__ytResync();")
+        applyBarMode()
     }
 
     override fun onStop() {
@@ -234,6 +264,8 @@ class MainActivity : AppCompatActivity() {
         WebHolder.onPageDone = null
         WebHolder.onTick = null
         WebHolder.onLost = null
+        WebHolder.onPlayer = null
+        WebHolder.onOverlayFail = null
         // Di latar belakang tidak ada tampilan yang perlu dirapikan -> jeda pekerjaan UI di halaman (hemat baterai)
         WebHolder.run("window.__ytActive = false;")
         CookieManager.getInstance().flush()   // simpan sesi/cookie
@@ -244,7 +276,6 @@ class MainActivity : AppCompatActivity() {
     private fun buildBar(d: Float): LinearLayout {
         val b = LinearLayout(this)
         b.orientation = LinearLayout.HORIZONTAL
-        b.setBackgroundColor(COLOR_BG)
         items.clear()
         addItem(b, d, R.drawable.ic_nav_home, "Beranda") { onNavTap(0) }
         addItem(b, d, R.drawable.ic_nav_search, "Telusuri", {
@@ -323,21 +354,41 @@ class MainActivity : AppCompatActivity() {
 
     private fun animateBar(show: Boolean) {
         val d = resources.displayMetrics.density
-        bar.animate().cancel()
+        barBox.animate().cancel()
         if (show) {
-            bar.visibility = View.VISIBLE
-            divider.visibility = View.VISIBLE
-            bar.alpha = 0f
-            bar.translationY = 12 * d
-            bar.animate().alpha(1f).translationY(0f).setDuration(180).start()
+            barBox.visibility = View.VISIBLE
+            barBox.alpha = 0f
+            barBox.translationY = 12 * d
+            barBox.animate().alpha(1f).translationY(0f).setDuration(180).start()
         } else {
-            bar.animate().alpha(0f).translationY(12 * d).setDuration(120).withEndAction {
-                if (keyboardUp) {
-                    bar.visibility = View.GONE
-                    divider.visibility = View.GONE
-                }
+            barBox.animate().alpha(0f).translationY(12 * d).setDuration(120).withEndAction {
+                if (keyboardUp) barBox.visibility = View.GONE
             }.start()
         }
+    }
+
+    // Bilah menimpa halaman (semi-transparan) kecuali saat layar pemutar penuh terbuka, keyboard muncul,
+    // atau mini player gagal naik di atas bilah; pada kasus itu bilah solid dan halaman berhenti di atasnya.
+    private fun overlayActive() = overlayAllowed && !playerOpen && !keyboardUp
+
+    private fun applyBarMode() {
+        if (!::barBox.isInitialized) return
+        val d = resources.displayMetrics.density
+        val overlay = overlayActive()
+        barBox.setBackgroundColor(if (overlay) Color.argb(BAR_ALPHA, 15, 15, 15) else COLOR_BG)
+        val lp = contentBox.layoutParams as FrameLayout.LayoutParams
+        val margin = if (keyboardUp || overlay) 0 else ((BAR_DP * d).toInt() + 1)
+        if (lp.bottomMargin != margin) {
+            lp.bottomMargin = margin
+            contentBox.layoutParams = lp
+        }
+        pushBarToPage()
+    }
+
+    // Beri tahu halaman tinggi bilah (px CSS = dp) agar mini player dan panel kustom naik di atasnya
+    private fun pushBarToPage() {
+        val px = if (overlayActive()) BAR_DP else 0
+        WebHolder.run("window.__ytSetBar && window.__ytSetBar($px);")
     }
 
     // Tab berubah dari sisi halaman (mis. pindah ke hasil pencarian, atau Koleksi ditutup dengan tombol Kembali)
@@ -553,6 +604,8 @@ class MainActivity : AppCompatActivity() {
         WebHolder.onPageDone = null
         WebHolder.onTick = null
         WebHolder.onLost = null
+        WebHolder.onPlayer = null
+        WebHolder.onOverlayFail = null
         swipe.removeView(webView)
         WebHolder.detach(applicationContext)
         super.onDestroy()
