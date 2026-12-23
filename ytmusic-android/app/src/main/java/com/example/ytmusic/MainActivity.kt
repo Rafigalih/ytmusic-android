@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -47,7 +48,11 @@ class MainActivity : AppCompatActivity() {
         const val COLOR_BG = 0xFF0F0F0F.toInt()
         const val COLOR_RED = 0xFFFF0033.toInt()
         const val BAR_DP = 58            // tinggi bilah bawah (dp)
-        const val BAR_ALPHA = 0xCC       // kepekatan bilah saat menimpa halaman: 0xCC = 80% (ubah ke 0x99 = 60% agar lebih transparan)
+        // Gradien bilah bawah saat menimpa halaman (seperti Spotify): atas hampir bening -> bawah gelap.
+        // Nilai = kepekatan 0x00 (bening) .. 0xFF (pekat). Naikkan semuanya untuk lebih gelap, turunkan untuk lebih bening.
+        const val BAR_ALPHA_TOP = 0x26   // 15% di tepi atas
+        const val BAR_ALPHA_MID = 0xAA   // 67% di tengah (tempat ikon)
+        const val BAR_ALPHA_BOTTOM = 0xF2 // 95% di dasar
     }
 
     private lateinit var root: FrameLayout
@@ -55,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swipe: SwipeRefreshLayout
     private lateinit var webView: WebView
     private lateinit var barBox: LinearLayout
+    private lateinit var divider: View
     private lateinit var bar: LinearLayout
     private lateinit var progress: View
     private var splash: View? = null
@@ -150,7 +156,7 @@ class MainActivity : AppCompatActivity() {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
 
-        val divider = View(this)
+        divider = View(this)
         divider.setBackgroundColor(0x33FFFFFF)
         bar = buildBar(d)
         barBox = LinearLayout(this)
@@ -375,7 +381,21 @@ class MainActivity : AppCompatActivity() {
         if (!::barBox.isInitialized) return
         val d = resources.displayMetrics.density
         val overlay = overlayActive()
-        barBox.setBackgroundColor(if (overlay) Color.argb(BAR_ALPHA, 15, 15, 15) else COLOR_BG)
+        if (overlay) {
+            // gradien tanpa garis pembatas; pembatas tetap menempati 1px (INVISIBLE) supaya tinggi bilah tidak berubah
+            barBox.background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.argb(BAR_ALPHA_TOP, 15, 15, 15),
+                    Color.argb(BAR_ALPHA_MID, 15, 15, 15),
+                    Color.argb(BAR_ALPHA_BOTTOM, 15, 15, 15)
+                )
+            )
+            divider.visibility = View.INVISIBLE
+        } else {
+            barBox.setBackgroundColor(COLOR_BG)
+            divider.visibility = View.VISIBLE
+        }
         val lp = contentBox.layoutParams as FrameLayout.LayoutParams
         val margin = if (keyboardUp || overlay) 0 else ((BAR_DP * d).toInt() + 1)
         if (lp.bottomMargin != margin) {
