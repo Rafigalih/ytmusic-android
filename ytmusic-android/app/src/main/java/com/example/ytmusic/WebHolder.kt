@@ -53,6 +53,8 @@ object WebHolder {
     @Volatile var onPageDone: (() -> Unit)? = null           // halaman selesai dimuat
     @Volatile var onTick: (() -> Unit)? = null               // getaran halus untuk interaksi di halaman
     @Volatile var onLost: ((Boolean) -> Unit)? = null        // WebView hilang; true = buat ulang, false = tutup
+    @Volatile var onPlayer: ((Boolean) -> Unit)? = null      // layar pemutar (/watch) terbuka / tertutup
+    @Volatile var onOverlayFail: (() -> Unit)? = null        // mini player tidak mau naik di atas bilah bawah transparan
 
     class ScrollBridge {
         @JavascriptInterface
@@ -63,6 +65,16 @@ object WebHolder {
         @JavascriptInterface
         fun setNav(s: String) {
             WebHolder.main.post { WebHolder.onNav?.invoke(s) }
+        }
+
+        @JavascriptInterface
+        fun setPlayer(open: Boolean) {
+            WebHolder.main.post { WebHolder.onPlayer?.invoke(open) }
+        }
+
+        @JavascriptInterface
+        fun overlayFail() {
+            WebHolder.main.post { WebHolder.onOverlayFail?.invoke() }
         }
 
         @JavascriptInterface
@@ -410,11 +422,11 @@ object WebHolder {
               'background:rgba(40,40,40,.88);color:#fff;font-size:21px;display:none;align-items:center;justify-content:center;padding:0;' +
               'transition:background .2s,color .2s}' +
             '#ytl-fab:active{background:rgba(75,75,75,.95)}' +
-            '#ytl-toast{position:fixed;left:50%;bottom:140px;transform:translateX(-50%);z-index:2147483002;' +
+            '#ytl-toast{position:fixed;left:50%;bottom:calc(140px + var(--ytl-bar,0px));transform:translateX(-50%);z-index:2147483002;' +
               'background:#eee;color:#111;padding:10px 16px;border-radius:8px;font:14px Roboto,Arial,sans-serif;' +
               'opacity:0;visibility:hidden;pointer-events:none;transition:opacity .2s,visibility 0s linear .2s}' +
             '#ytl-toast.show{opacity:1;visibility:visible;transition:opacity .2s,visibility 0s}' +
-            '#ytl-page{position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483001;background:#0b0b0b;color:#fff;' +
+            '#ytl-page{position:fixed;left:0;top:0;right:0;bottom:var(--ytl-bar,0px);z-index:2147483001;background:#0b0b0b;color:#fff;' +
               'overflow-y:auto;font-family:Roboto,Arial,sans-serif;overscroll-behavior:contain;' +
               'visibility:hidden;opacity:0;transform:translateY(28px);' +
               'transition:transform .3s cubic-bezier(.2,.8,.2,1),opacity .22s ease,visibility 0s linear .3s}' +
@@ -444,7 +456,8 @@ object WebHolder {
             'ytmusic-responsive-list-item-renderer{border-radius:12px;transition:background-color .15s}' +
             'ytmusic-responsive-list-item-renderer:active{background-color:#1d1d1d}' +
             '@media (min-width:600px){ytmusic-search-box{max-width:620px;margin-left:auto;margin-right:auto}}' +
-            '#ytl-lyr{position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147482999;background:#212121;color:#fff;' +
+            'html.ytl-ov ytmusic-player-bar{bottom:var(--ytl-bar,0px)!important}' +
+            '#ytl-lyr{position:fixed;left:0;top:0;right:0;bottom:var(--ytl-bar,0px);z-index:2147482999;background:#212121;color:#fff;' +
               'font-family:Roboto,Arial,sans-serif;visibility:hidden;opacity:0;' +
               'transition:opacity .2s ease,visibility 0s linear .2s}' +
             '#ytl-lyr.open{visibility:visible;opacity:1;transition:opacity .2s ease,visibility 0s}' +
@@ -515,9 +528,10 @@ object WebHolder {
           function applyPos() {
             var W = window.innerWidth, H = window.innerHeight;
             var x = pos ? pos.x : W - 54;
-            var y = pos ? pos.y : H - 136;
+            var bp = barPx();
+            var y = pos ? pos.y : H - 136 - bp;
             x = Math.min(Math.max(0, x), W - 40);
-            y = Math.min(Math.max(0, y), H - 40);
+            y = Math.min(Math.max(0, y), H - 40 - bp);
             fab.style.left = x + 'px';
             fab.style.top = y + 'px';
             fab.style.right = 'auto';
@@ -548,6 +562,37 @@ object WebHolder {
             drag = null;
           }, { passive: true });
           window.addEventListener('resize', applyPos);
+
+          // ---- bilah bawah transparan: halaman memanjang sampai di bawah bilah; mini player dinaikkan seukuran bilah ----
+          function barPx() {
+            var v = parseFloat(document.documentElement.style.getPropertyValue('--ytl-bar'));
+            return isFinite(v) ? v : 0;
+          }
+          var ovFail = 0;
+          // Mini player HARUS berada di atas bilah. Kalau ternyata tidak naik (nama elemen situs berbeda),
+          // aplikasi diminta kembali ke bilah solid supaya tombol pemutar tidak tertutup.
+          function checkOverlay() {
+            var v = barPx();
+            if (v <= 0 || location.pathname === '/watch') { ovFail = 0; return; }
+            var pb = document.querySelector('ytmusic-player-bar');
+            if (!pb) { ovFail = 0; return; }
+            var r = pb.getBoundingClientRect();
+            if (r.width < 20 || r.height < 20 || r.top >= window.innerHeight - 10) { ovFail = 0; return; }   // tidak tampil
+            if (window.innerHeight - r.bottom >= v - 4) { ovFail = 0; return; }                              // sudah di atas bilah
+            if (++ovFail >= 2) { ovFail = 0; try { AndroidBridge.overlayFail(); } catch (e) {} }
+          }
+          function verifyBurst() {
+            [350, 800, 1400].forEach(function (ms) { setTimeout(checkOverlay, ms); });
+          }
+          // dipanggil aplikasi: px > 0 = bilah menimpa halaman; 0 = bilah di bawah halaman
+          window.__ytSetBar = function (px) {
+            var root = document.documentElement;
+            root.style.setProperty('--ytl-bar', px + 'px');
+            if (px > 0) root.classList.add('ytl-ov'); else root.classList.remove('ytl-ov');
+            ovFail = 0;
+            if (px > 0) verifyBurst();
+            setTimeout(function () { schedule(); }, 0);
+          };
 
           function refresh() {
             var t = isOpen ? null : currentTrack();
@@ -1180,6 +1225,7 @@ object WebHolder {
             if (isTyping()) { fab.style.display = 'none'; added = []; return; }
             cleanDrawer();
             refresh();
+            checkOverlay();
             prefetchLyrics();
             scanErrors();
           }
@@ -1256,7 +1302,16 @@ object WebHolder {
             return s;
           }
           var lastNav = '';
+          var lastPlayer = null;
+          // Layar pemutar penuh (/watch): bilah bawah tidak boleh menimpa (tab Berikutnya/Lirik ada di dasar layar)
+          function pushPlayer() {
+            var p = location.pathname === '/watch';
+            if (p === lastPlayer) return;
+            lastPlayer = p;
+            try { AndroidBridge.setPlayer(p); } catch (e) {}
+          }
           function pushNav() {
+            pushPlayer();
             var s = navState();
             if (s === lastNav) return;
             lastNav = s;
@@ -1266,6 +1321,7 @@ object WebHolder {
           window.__ytPushNav = pushNav;
           window.__ytResync = function () {
             lastNav = '';
+            lastPlayer = null;
             lastTopReported = null;
             pushNav();
             report(computeTop());
