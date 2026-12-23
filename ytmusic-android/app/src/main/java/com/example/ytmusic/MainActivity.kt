@@ -48,11 +48,10 @@ class MainActivity : AppCompatActivity() {
         const val COLOR_BG = 0xFF0F0F0F.toInt()
         const val COLOR_RED = 0xFFFF0033.toInt()
         const val BAR_DP = 58            // tinggi bilah bawah (dp)
-        // Gradien bilah bawah saat menimpa halaman (seperti Spotify): atas hampir bening -> bawah gelap.
-        // Nilai = kepekatan 0x00 (bening) .. 0xFF (pekat). Naikkan semuanya untuk lebih gelap, turunkan untuk lebih bening.
-        const val BAR_ALPHA_TOP = 0x26   // 15% di tepi atas
-        const val BAR_ALPHA_MID = 0xAA   // 67% di tengah (tempat ikon)
-        const val BAR_ALPHA_BOTTOM = 0xF2 // 95% di dasar
+        // Gradien bilah bawah saat menimpa halaman (seperti Spotify): atas BENING -> bawah gelap.
+        // Tepi atas sengaja 0x00 agar tidak ada sambungan/garis di tempat bilah mulai. Enam titik (0%..100%) menghasilkan
+        // peralihan yang mulus. Nilai = kepekatan 0x00 (bening) .. 0xFF (pekat); naikkan untuk lebih gelap/terbaca.
+        val BAR_ALPHAS = intArrayOf(0x00, 0x33, 0x8C, 0xCC, 0xE8, 0xF5)
     }
 
     private lateinit var root: FrameLayout
@@ -385,11 +384,7 @@ class MainActivity : AppCompatActivity() {
             // gradien tanpa garis pembatas; pembatas tetap menempati 1px (INVISIBLE) supaya tinggi bilah tidak berubah
             barBox.background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
-                    Color.argb(BAR_ALPHA_TOP, 15, 15, 15),
-                    Color.argb(BAR_ALPHA_MID, 15, 15, 15),
-                    Color.argb(BAR_ALPHA_BOTTOM, 15, 15, 15)
-                )
+                IntArray(BAR_ALPHAS.size) { Color.argb(BAR_ALPHAS[it], 15, 15, 15) }
             )
             divider.visibility = View.INVISIBLE
         } else {
