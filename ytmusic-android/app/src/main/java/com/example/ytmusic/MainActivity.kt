@@ -87,6 +87,8 @@ class MainActivity : AppCompatActivity() {
             WebHolder.evaluate("window.__ytFocusSearch ? window.__ytFocusSearch() : 0") { r ->
                 if (r == "1") {
                     showKeyboard()
+                } else if (r == "2") {
+                    // hasil pencarian sedang ditampilkan: tidak perlu keyboard
                 } else if (++searchTries < 8) {
                     handler.postDelayed(this, 200)
                 }
@@ -427,7 +429,10 @@ class MainActivity : AppCompatActivity() {
         when (idx) {
             0 -> goHome()
             1 -> {
-                if (!again) tapTopBar("search")
+                // Layar pencarian tersendiri (tidak lagi memakai kolom cari bawaan situs yang sering tampil rusak)
+                WebHolder.evaluate("window.__ytSearchOpen ? (window.__ytSearchOpen() ? 1 : 0) : 0") { r ->
+                    if (r != "1") tapTopBar("search")   // cadangan: cara lama bila layar pencarian tidak tersedia
+                }
                 focusSearch()
             }
             2 -> WebHolder.run("window.__ytlOpen && window.__ytlOpen();")
@@ -452,7 +457,7 @@ class MainActivity : AppCompatActivity() {
     // Beranda: kembali ke halaman Beranda yang SUDAH ada di riwayat (sebelum pencarian / lagu dibuka),
     // lewat mundur riwayat di dokumen yang sama, jadi musik tidak terputus dan isi Beranda kembali seperti semula.
     private fun goHome() {
-        WebHolder.run("window.__ytlClose && window.__ytlClose(); var a = document.activeElement; if (a && a.blur) a.blur();")
+        WebHolder.run("window.__ytSrForget && window.__ytSrForget(); window.__ytlClose && window.__ytlClose(); var a = document.activeElement; if (a && a.blur) a.blur();")
         hideKeyboard()
         if (!WebHolder.isAlive) return
         val list = webView.copyBackForwardList()
