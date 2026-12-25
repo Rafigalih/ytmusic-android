@@ -70,6 +70,7 @@ class MainActivity : AppCompatActivity() {
     private var keyboardUp = false
     private var playerOpen = false          // layar pemutar penuh terbuka -> bilah tidak menimpa halaman
     private var overlayAllowed = true       // jadi false bila mini player tidak mau naik (cadangan aman: bilah solid)
+    private var playerOverlayAllowed = true // jadi false bila tab layar pemutar tertutup bilah (bilah solid hanya di layar pemutar)
     private var loadFinished = true
     private var searchTries = 0
 
@@ -256,6 +257,12 @@ class MainActivity : AppCompatActivity() {
                 applyBarMode()
             }
         }
+        WebHolder.onPlayerOverlayFail = {
+            if (playerOverlayAllowed) {
+                playerOverlayAllowed = false
+                applyBarMode()
+            }
+        }
         WebHolder.onTick = { bar.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
         WebHolder.onLost = { restart -> if (restart) recreate() else finishAndRemoveTask() }
         WebHolder.run("window.__ytActive = true; window.__ytResync && window.__ytResync();")
@@ -273,6 +280,7 @@ class MainActivity : AppCompatActivity() {
         WebHolder.onLost = null
         WebHolder.onPlayer = null
         WebHolder.onOverlayFail = null
+        WebHolder.onPlayerOverlayFail = null
         // Di latar belakang tidak ada tampilan yang perlu dirapikan -> jeda pekerjaan UI di halaman (hemat baterai)
         WebHolder.run("window.__ytActive = false;")
         CookieManager.getInstance().flush()   // simpan sesi/cookie
@@ -376,7 +384,7 @@ class MainActivity : AppCompatActivity() {
 
     // Bilah menimpa halaman (semi-transparan) kecuali saat layar pemutar penuh terbuka, keyboard muncul,
     // atau mini player gagal naik di atas bilah; pada kasus itu bilah solid dan halaman berhenti di atasnya.
-    private fun overlayActive() = overlayAllowed && !playerOpen && !keyboardUp
+    private fun overlayActive() = overlayAllowed && !keyboardUp && (!playerOpen || playerOverlayAllowed)
 
     private fun applyBarMode() {
         if (!::barBox.isInitialized) return
@@ -626,6 +634,7 @@ class MainActivity : AppCompatActivity() {
         WebHolder.onLost = null
         WebHolder.onPlayer = null
         WebHolder.onOverlayFail = null
+        WebHolder.onPlayerOverlayFail = null
         swipe.removeView(webView)
         WebHolder.detach(applicationContext)
         super.onDestroy()
