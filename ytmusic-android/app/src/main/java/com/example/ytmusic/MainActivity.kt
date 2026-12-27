@@ -267,12 +267,15 @@ class MainActivity : AppCompatActivity() {
         WebHolder.onLost = { restart -> if (restart) recreate() else finishAndRemoveTask() }
         WebHolder.run("window.__ytActive = true; window.__ytResync && window.__ytResync();")
         applyBarMode()
+        handler.removeCallbacks(barSync)
+        handler.postDelayed(barSync, 3000)
     }
 
     override fun onStop() {
         KeepAliveService.appVisible = false
         handler.removeCallbacks(searchRetry)
         handler.removeCallbacks(resync)
+        handler.removeCallbacks(barSync)
         WebHolder.onNav = null
         WebHolder.onProgress = null
         WebHolder.onPageDone = null
@@ -408,6 +411,15 @@ class MainActivity : AppCompatActivity() {
             contentBox.layoutParams = lp
         }
         pushBarToPage()
+    }
+
+    // Jaring pengaman: kirim ulang tinggi bilah tiap 3 detik selama aplikasi terlihat (halaman bisa dimuat ulang / skrip dimulai
+    // ulang tanpa sempat menerima nilainya, sehingga mini player tertinggal di bawah bilah)
+    private val barSync = object : Runnable {
+        override fun run() {
+            pushBarToPage()
+            handler.postDelayed(this, 3000)
+        }
     }
 
     // Beri tahu halaman tinggi bilah (px CSS = dp) agar mini player dan panel kustom naik di atasnya
