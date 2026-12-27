@@ -475,7 +475,8 @@ object WebHolder {
             'ytmusic-responsive-list-item-renderer{border-radius:12px;transition:background-color .15s}' +
             'ytmusic-responsive-list-item-renderer:active{background-color:#1d1d1d}' +
             '@media (min-width:600px){ytmusic-search-box{max-width:620px;margin-left:auto;margin-right:auto}}' +
-            'html.ytl-ov ytmusic-player-bar{bottom:var(--ytl-bar,0px)!important}' +
+            'html.ytl-card ytmusic-player-bar{clip-path:inset(0 8px round 10px)!important;background-color:var(--ytl-mini,#2b2b2b)!important;' +
+              'transition:background-color .4s ease}' +
             'html.ytl-ov ytmusic-player-page{padding-bottom:var(--ytl-bar,0px)!important;box-sizing:border-box!important}' +
             '.ytl-eq{position:absolute;left:0;top:0;right:0;bottom:0;z-index:3;display:flex;align-items:flex-end;justify-content:center;gap:3px;' +
               'padding-bottom:calc((100% - 16px) / 2);background:rgba(0,0,0,.5);border-radius:inherit;pointer-events:none}' +
@@ -656,41 +657,130 @@ object WebHolder {
           var ovFail = 0;
           // Mini player HARUS berada di atas bilah. Kalau ternyata tidak naik (nama elemen situs berbeda),
           // aplikasi diminta kembali ke bilah solid supaya tombol pemutar tidak tertutup.
-          // Sebagian bagian mini player (mis. gambar sampul) berposisi "fixed" sendiri sehingga TIDAK ikut naik
-          // bersama kontainernya (terlihat tertinggal di dasar layar, tertimpa ikon Beranda). Bagian seperti itu
-          // digeser satu per satu; nilai aslinya disimpan dan dipulihkan saat bilah tidak lagi menimpa halaman.
-          function shiftPlayerParts(v) {
-            var pb = document.querySelector('ytmusic-player-bar');
-            if (!pb) return;
-            var all = pb.querySelectorAll('*');
-            for (var i = 0; i < all.length && i < 150; i++) {
-              var d = all[i];
-              if (v > 0) {
-                if (d.__ytlSh === v) continue;
-                var cs = window.getComputedStyle(d);
-                if (cs.position !== 'fixed') continue;
-                if (d.__ytlMode === undefined) {
-                  if (cs.bottom && cs.bottom !== 'auto') {
-                    d.__ytlMode = 'bottom';
-                    d.__ytlBase = parseFloat(cs.bottom) || 0;
-                    d.__ytlOrig = d.style.bottom;
-                  } else {
-                    d.__ytlMode = 'top';
-                    d.__ytlBase = parseFloat(cs.top) || 0;
-                    d.__ytlOrig = d.style.top;
-                  }
-                }
-                if (d.__ytlMode === 'bottom') d.style.setProperty('bottom', (d.__ytlBase + v) + 'px', 'important');
-                else d.style.setProperty('top', (d.__ytlBase - v) + 'px', 'important');
-                d.__ytlSh = v;
-              } else if (d.__ytlMode !== undefined) {
-                if (d.__ytlMode === 'bottom') d.style.bottom = d.__ytlOrig || '';
-                else d.style.top = d.__ytlOrig || '';
-                d.__ytlMode = undefined;
-                d.__ytlSh = undefined;
+          // ===== Mini player melayang di atas bilah (seperti Spotify) =====
+          // Letak mini player DIUKUR lalu digeser (properti CSS "translate") sampai tepi bawahnya tepat di atas bilah + celah 8px.
+          // Tidak bergantung pada cara situs menempatkannya (fixed/absolute/relative); bagian "fixed" di dalamnya ikut bergeser
+          // karena kontainernya menjadi acuan posisi. Aturan CSS tetap dipakai hanya untuk tampilan kartu (sudut bulat + warna).
+          var MINI_GAP = 8;
+          var canTranslate = false;
+          try { canTranslate = !!(window.CSS && CSS.supports && CSS.supports('translate', '0 0')); } catch (e) {}
+          function playerUnion(pb) {
+            var r = pb.getBoundingClientRect();
+            if (r.width < 20 || r.height < 20 || r.top >= window.innerHeight - 10) return null;     // tidak tampil
+            var bottom = r.bottom;
+            var parts = pb.querySelectorAll('*');
+            for (var i = 0; i < parts.length && i < 150; i++) {
+              var pr = parts[i].getBoundingClientRect();
+              if (pr.width > 8 && pr.height > 8 && pr.top < window.innerHeight && pr.bottom > bottom) bottom = pr.bottom;
+            }
+            return { host: r, bottom: bottom };
+          }
+          function clearLift(pb) {
+            pb.__ytlTy = 0;
+            pb.style.removeProperty('translate');
+            if (!canTranslate) pb.style.removeProperty('transform');
+          }
+          // pembungkus selebar mini player yang berlatar sendiri menutupi warna kartu -> dibuat transparan
+          function flattenPlayerBg(pb, hostW) {
+            var now = Date.now();
+            if (now - (pb.__ytlFlatAt || 0) < 1000) return;
+            pb.__ytlFlatAt = now;
+            var parts = pb.querySelectorAll('*');
+            for (var i = 0; i < parts.length && i < 150; i++) {
+              var d = parts[i];
+              if (d.__ytlTr) continue;
+              var r = d.getBoundingClientRect();
+              if (r.width >= hostW * 0.9 && r.height >= 40) {
+                d.__ytlTr = true;
+                d.style.setProperty('background', 'transparent', 'important');
               }
             }
           }
+          function liftPlayerBar() {
+            var pb = document.querySelector('ytmusic-player-bar');
+            if (!pb) return;
+            var root = document.documentElement;
+            var v = barPx();
+            var want = (v > 0 && location.pathname !== '/watch') ? v + MINI_GAP : 0;
+            var cur = pb.__ytlTy || 0;
+            if (want === 0) {
+              if (cur) clearLift(pb);
+              root.classList.remove('ytl-card');
+              return;
+            }
+            var u = playerUnion(pb);
+            if (!u) { root.classList.remove('ytl-card'); return; }
+            var delta = u.bottom - (window.innerHeight - want);
+            if (Math.abs(delta) > 0.5) {
+              var ty = Math.max(0, Math.min(400, cur + delta));
+              if (Math.abs(ty - cur) > 0.5) {
+                pb.__ytlTy = ty;
+                if (canTranslate) pb.style.setProperty('translate', '0 ' + (-ty) + 'px', 'important');
+                else pb.style.setProperty('transform', 'translateY(' + (-ty) + 'px)', 'important');
+              }
+            }
+            root.classList.add('ytl-card');
+            flattenPlayerBg(pb, u.host.width);
+          }
+          setInterval(function () { if (active()) liftPlayerBar(); }, 150);
+
+          // Warna kartu mini player = warna dominan sampul (gelap & pekat, seperti Spotify). Dihitung dari gambar kecil lewat canvas;
+          // bila gambar tidak boleh dibaca (aturan lintas-situs), dipakai abu gelap.
+          var miniColorFor = '', miniColorBusy = false;
+          function setMiniColor(c) { document.documentElement.style.setProperty('--ytl-mini', c || '#2b2b2b'); }
+          function miniColorFrom(d) {
+            var r = 0, g = 0, b = 0, w = 0;
+            for (var i = 0; i < d.length; i += 4) {
+              if (d[i + 3] < 128) continue;
+              var R = d[i], G = d[i + 1], B = d[i + 2];
+              var mx = Math.max(R, G, B), mn = Math.min(R, G, B);
+              var sat = mx ? (mx - mn) / mx : 0;
+              var wt = 0.05 + sat * sat * (mx / 255);          // piksel berwarna cerah lebih menentukan daripada yang kelabu/gelap
+              r += R * wt; g += G * wt; b += B * wt; w += wt;
+            }
+            if (!w) return null;
+            r = r / w / 255; g = g / w / 255; b = b / w / 255;
+            var hi = Math.max(r, g, b), lo = Math.min(r, g, b), l = (hi + lo) / 2, h = 0, sa = 0;
+            if (hi !== lo) {
+              var dd = hi - lo;
+              sa = l > 0.5 ? dd / (2 - hi - lo) : dd / (hi + lo);
+              if (hi === r) h = (g - b) / dd + (g < b ? 6 : 0);
+              else if (hi === g) h = (b - r) / dd + 2;
+              else h = (r - g) / dd + 4;
+              h *= 60;
+            }
+            sa = sa < 0.1 ? sa : Math.min(0.85, Math.max(sa, 0.45));
+            return 'hsl(' + Math.round(h) + ',' + Math.round(sa * 100) + '%,28%)';
+          }
+          function updateMiniColor() {
+            var url = '';
+            try {
+              var m = navigator.mediaSession && navigator.mediaSession.metadata;
+              if (m && m.artwork && m.artwork.length) url = m.artwork[0].src || '';
+            } catch (e) {}
+            if (!url) {
+              var im = document.querySelector('ytmusic-player-bar img.image');
+              if (im && im.src) url = im.src;
+            }
+            if (!url || url === miniColorFor || miniColorBusy) return;
+            miniColorFor = url;
+            miniColorBusy = true;
+            var img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = function () {
+              miniColorBusy = false;
+              try {
+                var c = document.createElement('canvas');
+                c.width = 16; c.height = 16;
+                var g2 = c.getContext('2d');
+                g2.drawImage(img, 0, 0, 16, 16);
+                setMiniColor(miniColorFrom(g2.getImageData(0, 0, 16, 16).data));
+              } catch (e) { setMiniColor(null); }
+            };
+            img.onerror = function () { miniColorBusy = false; setMiniColor(null); };
+            img.src = url.replace(/=w\d+-h\d+[^&?]*/, '=w60-h60-l90-rj');
+          }
+
           // Di layar pemutar (/watch) deretan tab (Berikutnya/Lirik/...) ada di dasar layar: harus naik di atas bilah.
           // Bila tidak (tata letak situs berbeda), bilah kembali solid HANYA di layar pemutar.
           var pFail = 0;
@@ -708,7 +798,6 @@ object WebHolder {
           function checkOverlay() {
             var v = barPx();
             var pb = document.querySelector('ytmusic-player-bar');
-            if (pb) shiftPlayerParts(v);
             if (v > 0 && location.pathname === '/watch') { ovFail = 0; checkPlayerOverlay(v); return; }
             pFail = 0;
             if (v <= 0 || location.pathname === '/watch') { ovFail = 0; return; }
@@ -731,10 +820,12 @@ object WebHolder {
           // dipanggil aplikasi: px > 0 = bilah menimpa halaman; 0 = bilah di bawah halaman
           window.__ytSetBar = function (px) {
             var root = document.documentElement;
+            // aplikasi mengirim ulang nilai yang sama tiap beberapa detik (jaring pengaman) -> tidak perlu bekerja lagi
+            if (barPx() === px && root.classList.contains('ytl-ov') === (px > 0)) return;
             root.style.setProperty('--ytl-bar', px + 'px');
             if (px > 0) root.classList.add('ytl-ov'); else root.classList.remove('ytl-ov');
             ovFail = 0;
-            setTimeout(function () { shiftPlayerParts(px); }, 0);
+            setTimeout(function () { liftPlayerBar(); }, 0);
             if (px > 0) verifyBurst();
             setTimeout(function () { schedule(); }, 0);
           };
@@ -1983,7 +2074,7 @@ object WebHolder {
               ' bd=' + [cs.borderTopWidth, cs.borderBottomWidth, cs.borderLeftWidth].join('/') +
               ' rad=' + (cs.borderRadius || '');
           }
-          window.__ytVer = '1.8.0';
+          window.__ytVer = '1.9.0';
           window.__ytDebugSearch = function () {
             var out = ['SKRIP v' + window.__ytVer + ' | pencarian=' + (typeof window.__ytSearchOpen) + ' lirik=' + (typeof window.__ytLyrIsOpen) +
                        ' koleksi=' + (typeof window.__ytlOpen) + ' putar-diam=' + (typeof window.__ytQuiet), ''];
@@ -2008,6 +2099,11 @@ object WebHolder {
             } else {
               out.push('Kolom cari tidak ditemukan (buka halaman pencarian dulu, lalu tahan lagi).');
             }
+            var pbd = document.querySelector('ytmusic-player-bar');
+            out.push('BILAH: var=' + barPx() + 'px kelas=' + (document.documentElement.className || '-') + ' geser=' +
+                     Math.round((pbd && pbd.__ytlTy) || 0) + 'px translate=' + canTranslate + ' warna=' +
+                     (document.documentElement.style.getPropertyValue('--ytl-mini') || '-'));
+            out.push('MINI: ' + (pbd ? descr(pbd) : 'tidak ada'));
             var chips = document.querySelectorAll('ytmusic-chip-cloud-chip-renderer');
             out.push('CHIP: ' + chips.length);
             for (var i = 0; i < chips.length && i < 4; i++) out.push(' ' + descr(chips[i]) + ' attr=' + (chips[i].getAttributeNames ? chips[i].getAttributeNames().join(',') : ''));
@@ -2127,6 +2223,7 @@ object WebHolder {
             cleanDrawer();
             refresh();
             markPlaying();
+            updateMiniColor();
             checkOverlay();
             prefetchLyrics();
             scanErrors();
