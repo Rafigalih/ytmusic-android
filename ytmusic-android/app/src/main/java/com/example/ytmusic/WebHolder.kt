@@ -481,6 +481,8 @@ object WebHolder {
             'html.ytl-card ytmusic-player-bar::after{content:"";position:absolute;left:16px;top:50%;width:48px;height:48px;' +
               'margin-top:-24px;border-radius:6px;background:var(--ytl-cover,none) center/cover no-repeat;z-index:10;' +
               'pointer-events:none}' +
+            'html.ytl-behind ytmusic-player-page{opacity:0!important}' +
+            'html.ytl-behind #player-bar-background{background:transparent!important;box-shadow:none!important}' +
             'html.ytl-ov ytmusic-player-page{padding-bottom:var(--ytl-bar,0px)!important;box-sizing:border-box!important}' +
             '.ytl-eq{position:absolute;left:0;top:0;right:0;bottom:0;z-index:3;display:flex;align-items:flex-end;justify-content:center;gap:3px;' +
               'padding-bottom:calc((100% - 16px) / 2);background:rgba(0,0,0,.5);border-radius:inherit;pointer-events:none}' +
@@ -759,6 +761,40 @@ object WebHolder {
             var root = document.documentElement;
             if (root.style.getPropertyValue('--ytl-cover') !== val) root.style.setProperty('--ytl-cover', val);
           }
+          // Latar bawaan mini player (di luar kartu) tertinggal di dasar halaman dan membuat bilah bawah tampak solid.
+          // Semua lapisan yang hanya menempati dasar layar dibuat transparan; dikembalikan saat tidak diperlukan.
+          var cleared = [], clearedAt = 0;
+          function clearBackdrop(want) {
+            var root = document.documentElement;
+            if (want) root.classList.add('ytl-behind'); else root.classList.remove('ytl-behind');
+            var now = Date.now();
+            if (!want) {
+              for (var c = 0; c < cleared.length; c++) {
+                cleared[c].__ytlClear = false;
+                cleared[c].style.removeProperty('background');
+                cleared[c].style.removeProperty('box-shadow');
+              }
+              cleared = [];
+              return;
+            }
+            if (now - clearedAt < 700 || !document.body) return;
+            clearedAt = now;
+            var H = window.innerHeight, W = window.innerWidth;
+            (function walk(el, depth) {
+              for (var i = 0; i < el.children.length; i++) {
+                var n = el.children[i];
+                if (n.tagName === 'YTMUSIC-PLAYER-BAR' || (n.id && n.id.indexOf('ytl-') === 0)) continue;
+                var r = n.getBoundingClientRect();
+                if (!n.__ytlClear && r.width >= W * 0.8 && r.height > 0 && r.top >= H - 170 && r.top < H) {
+                  n.__ytlClear = true;
+                  n.style.setProperty('background', 'transparent', 'important');
+                  n.style.setProperty('box-shadow', 'none', 'important');
+                  cleared.push(n);
+                }
+                if (depth < 6) walk(n, depth + 1);
+              }
+            })(document.body, 0);
+          }
           function liftPlayerBar() {
             var bars = allPlayerBars();
             if (!bars.length) return;
@@ -767,6 +803,7 @@ object WebHolder {
             var any = false;
             for (var i = 0; i < bars.length; i++) { if (liftOne(bars[i], want)) any = true; }
             syncCover(bars, want);
+            clearBackdrop(want);
             var root = document.documentElement;
             if (any) root.classList.add('ytl-card'); else root.classList.remove('ytl-card');
           }
@@ -2162,6 +2199,9 @@ object WebHolder {
               out.push('  #' + q + ' ' + descr(pbs[q]) + ' atas=' + Math.round(rq.top) + ' bawah=' + Math.round(rq.bottom) +
                        ' geser=' + Math.round(pbs[q].__ytlTy || 0) + 'px posisi=' + window.getComputedStyle(pbs[q]).position);
             }
+            var under = document.elementsFromPoint(window.innerWidth / 2, window.innerHeight - Math.max(20, barPx() / 2));
+            out.push('DI BALIK BILAH:');
+            for (var u = 0; u < under.length && u < 10; u++) out.push(' ' + descr(under[u]));
             var chips = document.querySelectorAll('ytmusic-chip-cloud-chip-renderer');
             out.push('CHIP: ' + chips.length);
             for (var i = 0; i < chips.length && i < 4; i++) out.push(' ' + descr(chips[i]) + ' attr=' + (chips[i].getAttributeNames ? chips[i].getAttributeNames().join(',') : ''));
