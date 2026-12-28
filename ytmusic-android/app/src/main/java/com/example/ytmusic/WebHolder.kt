@@ -723,15 +723,23 @@ object WebHolder {
           document.documentElement.appendChild(miniCover);
           var hiddenThumbs = [];
           function syncCover(bars, want) {
-            var u = null, bar = null;
-            for (var b = 0; want && b < bars.length && !u; b++) { u = playerUnion(bars[b]); bar = bars[b]; }
+            var u = null;
+            for (var b = 0; want && b < bars.length && !u; b++) { u = playerUnion(bars[b]); }
             var hide = [];
             if (u) {
               var els = document.querySelectorAll('ytmusic-player-page img, ytmusic-player-page video, ytmusic-player img, ' +
                 'ytmusic-player video, ytmusic-player-bar img, #song-image');
               for (var i = 0; i < els.length; i++) {
                 var r = els[i].getBoundingClientRect();
-                if (r.width > 8 && r.width <= 200 && r.left < 100 && r.top >= window.innerHeight - want - 4) hide.push(els[i]);
+                if (r.width > 8 && r.width <= 200 && r.left < 100 && r.top >= window.innerHeight - want - 4) {
+                  var box = els[i];
+                  while (box.parentElement) {
+                    var pr = box.parentElement.getBoundingClientRect();
+                    if (pr.width > 200 || pr.height > 200) break;
+                    box = box.parentElement;
+                  }
+                  hide.push(box);
+                }
               }
             }
             for (var k = 0; k < hiddenThumbs.length; k++) {
@@ -741,12 +749,15 @@ object WebHolder {
             hiddenThumbs = hide;
 
             var t = u ? currentTrack() : null;
-            var url = (t && t.thumb) || window.__ytCover || '';
+            var url = '';
+            if (u) {
+              try { url = navigator.mediaSession.metadata.artwork[0].src || ''; } catch (e) {}
+              if (!url) url = (t && t.thumb) || window.__ytCover || '';
+            }
             if (!url) { miniCover.style.display = 'none'; return; }
             var x = u.host.left + 16, y = u.host.top + (u.host.height - 48) / 2;
-            // menu samping / popup sedang menutupi kartu -> sampul jangan ikut tampil di atasnya
-            var hit = document.elementFromPoint(x + 24, y + 24);
-            if (!hit || !bar.contains(hit)) { miniCover.style.display = 'none'; return; }
+            var drawer = document.querySelector('tp-yt-app-drawer');
+            if (drawer && drawer.opened) { miniCover.style.display = 'none'; return; }   // jangan menimpa menu samping
             if (miniCover.getAttribute('src') !== url) miniCover.src = url;
             miniCover.style.left = x + 'px';
             miniCover.style.top = y + 'px';
