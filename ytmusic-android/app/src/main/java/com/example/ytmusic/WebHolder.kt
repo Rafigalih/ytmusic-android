@@ -1060,12 +1060,18 @@ object WebHolder {
           }
           // Koleksi / pencarian berhenti DI ATAS mini player supaya kontrol lagu tetap terlihat
           function bottomAboveMini() {
-            var b = 0;
+            var b = 0, ada = false;
+            var H = window.innerHeight;
+            var maks = barPx() + MINI_GAP + 90;          // mini player tidak pernah setinggi lebih dari ini dari dasar layar
             var bars = allPlayerBars();
             for (var i = 0; i < bars.length; i++) {
               var r = bars[i].getBoundingClientRect();
-              if (r.width > 20 && r.height > 20 && r.top < window.innerHeight - 10) b = Math.max(b, window.innerHeight - r.top);
+              if (r.width <= 20 || r.height <= 20 || r.top >= H - 10) continue;
+              ada = true;
+              // elemen mini player yang posisinya jauh di atas diabaikan: dulu membuat pencarian/Koleksi mengerut
+              if (H - r.top <= maks) b = Math.max(b, H - r.top);
             }
+            if (ada && !b) b = barPx() + MINI_GAP + 64;
             return b;
           }
           function pageFixBottom() { page.style.bottom = bottomAboveMini() + 'px'; }
