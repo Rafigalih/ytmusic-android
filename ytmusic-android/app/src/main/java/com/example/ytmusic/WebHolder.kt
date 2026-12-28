@@ -478,6 +478,9 @@ object WebHolder {
             'html.ytl-ov ytmusic-player-bar{bottom:var(--ytl-bar,0px)!important}' +
             'html.ytl-card ytmusic-player-bar{clip-path:inset(0 8px round 10px)!important;background-color:var(--ytl-mini,#2b2b2b)!important;' +
               'transition:background-color .4s ease}' +
+            'html.ytl-card ytmusic-player-bar::after{content:"";position:absolute;left:16px;top:50%;width:48px;height:48px;' +
+              'margin-top:-24px;border-radius:6px;background:var(--ytl-cover,none) center/cover no-repeat;z-index:10;' +
+              'pointer-events:none}' +
             'html.ytl-ov ytmusic-player-page{padding-bottom:var(--ytl-bar,0px)!important;box-sizing:border-box!important}' +
             '.ytl-eq{position:absolute;left:0;top:0;right:0;bottom:0;z-index:3;display:flex;align-items:flex-end;justify-content:center;gap:3px;' +
               'padding-bottom:calc((100% - 16px) / 2);background:rgba(0,0,0,.5);border-radius:inherit;pointer-events:none}' +
@@ -717,10 +720,6 @@ object WebHolder {
             return true;
           }
           // Sampul digambar sendiri di dalam kartu; sampul asli yang tertinggal di bawah bilah disembunyikan.
-          var miniCover = document.createElement('img');
-          miniCover.style.cssText = 'position:fixed;width:48px;height:48px;border-radius:6px;object-fit:cover;' +
-            'z-index:2147482000;pointer-events:none;display:none';
-          document.documentElement.appendChild(miniCover);
           var hiddenThumbs = [];
           function syncCover(bars, want) {
             var u = null;
@@ -728,7 +727,7 @@ object WebHolder {
             var hide = [];
             if (u) {
               var els = document.querySelectorAll('ytmusic-player-page img, ytmusic-player-page video, ytmusic-player img, ' +
-                'ytmusic-player video, ytmusic-player-bar img, #song-image');
+                'ytmusic-player video, #song-image');
               for (var i = 0; i < els.length; i++) {
                 var r = els[i].getBoundingClientRect();
                 if (r.width > 8 && r.width <= 200 && r.left < 100 && r.top >= window.innerHeight - want - 4) {
@@ -748,20 +747,17 @@ object WebHolder {
             for (var h = 0; h < hide.length; h++) hide[h].style.setProperty('opacity', '0', 'important');
             hiddenThumbs = hide;
 
+            // sampul = lapisan milik kartu itu sendiri (CSS), jadi ikut bergeser dan tidak bisa tertutup / terhapus
             var t = u ? currentTrack() : null;
             var url = '';
             if (u) {
               try { url = navigator.mediaSession.metadata.artwork[0].src || ''; } catch (e) {}
               if (!url) url = (t && t.thumb) || window.__ytCover || '';
             }
-            if (!url) { miniCover.style.display = 'none'; return; }
-            var x = u.host.left + 16, y = u.host.top + (u.host.height - 48) / 2;
-            var drawer = document.querySelector('tp-yt-app-drawer');
-            if (drawer && drawer.opened) { miniCover.style.display = 'none'; return; }   // jangan menimpa menu samping
-            if (miniCover.getAttribute('src') !== url) miniCover.src = url;
-            miniCover.style.left = x + 'px';
-            miniCover.style.top = y + 'px';
-            miniCover.style.display = 'block';
+            if (!url) return;                       // belum ada: pertahankan sampul terakhir
+            var val = 'url("' + url + '")';
+            var root = document.documentElement;
+            if (root.style.getPropertyValue('--ytl-cover') !== val) root.style.setProperty('--ytl-cover', val);
           }
           function liftPlayerBar() {
             var bars = allPlayerBars();
