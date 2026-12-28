@@ -658,7 +658,7 @@ object WebHolder {
             var v = parseFloat(document.documentElement.style.getPropertyValue('--ytl-bar'));
             return isFinite(v) ? v : 0;
           }
-          var ovFail = 0;
+          var ovBadSince = 0;    // sejak kapan mini player terlihat menimpa bilah (0 = aman)
           // Mini player HARUS berada di atas bilah. Kalau ternyata tidak naik (nama elemen situs berbeda),
           // aplikasi diminta kembali ke bilah solid supaya tombol pemutar tidak tertutup.
           // ===== Mini player melayang di atas bilah (seperti Spotify) =====
@@ -845,9 +845,14 @@ object WebHolder {
           }
           function checkOverlay() {
             var v = barPx();
-            if (v > 0 && location.pathname === '/watch') { ovFail = 0; checkPlayerOverlay(v); return; }
+            if (v > 0 && location.pathname === '/watch') {
+              ovBadSince = 0;
+              if (!window.__ytQuiet) checkPlayerOverlay(v);    // layar yang disembunyikan sesaat tidak dinilai
+              return;
+            }
             pFail = 0;
-            if (v <= 0 || location.pathname === '/watch') { ovFail = 0; return; }
+            if (v <= 0 || window.__ytQuiet) { ovBadSince = 0; return; }
+            liftPlayerBar();                                    // ukur setelah posisinya diperbarui
             // setiap mini player yang tampil (kontainer + semua bagiannya) harus berada di atas bilah
             var bars = allPlayerBars(), bad = false, seen = false;
             for (var i = 0; i < bars.length; i++) {
@@ -856,8 +861,11 @@ object WebHolder {
               seen = true;
               if (window.innerHeight - u.bottom < v - 4) bad = true;
             }
-            if (!seen || !bad) { ovFail = 0; return; }
-            if (++ovFail >= 2) { ovFail = 0; try { AndroidBridge.overlayFail(); } catch (e) {} }
+            if (!seen || !bad) { ovBadSince = 0; return; }
+            // Saat lagu baru diputar, mini player masih beranimasi masuk: jangan langsung menyerah ke bilah solid.
+            // Baru menyerah kalau masih menimpa bilah setelah 4 detik.
+            if (!ovBadSince) { ovBadSince = Date.now(); return; }
+            if (Date.now() - ovBadSince >= 4000) { ovBadSince = 0; try { AndroidBridge.overlayFail(); } catch (e) {} }
           }
           function verifyBurst() {
             [350, 800, 1400].forEach(function (ms) { setTimeout(checkOverlay, ms); });
@@ -869,7 +877,7 @@ object WebHolder {
             if (barPx() === px && root.classList.contains('ytl-ov') === (px > 0)) return;
             root.style.setProperty('--ytl-bar', px + 'px');
             if (px > 0) root.classList.add('ytl-ov'); else root.classList.remove('ytl-ov');
-            ovFail = 0;
+            ovBadSince = 0;
             setTimeout(function () { liftPlayerBar(); }, 0);
             if (px > 0) verifyBurst();
             setTimeout(function () { schedule(); }, 0);
